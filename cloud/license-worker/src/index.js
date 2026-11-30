@@ -151,6 +151,10 @@ async function cloudSnapshot(req, env, url) {
     return row ? { resource, revision: row.revision, snapshot: JSON.parse(row.payload), updatedAt: row.updatedAt } : { resource, revision: 0, snapshot: null };
   };
   if (req.method === "GET") return json(await read());
+  if (req.method === "DELETE") {
+    const deleted = await env.DB.prepare("DELETE FROM cloud_snapshots WHERE access_id=? AND product_id=? AND resource=?").bind(claims.access, claims.product, resource).run();
+    return json({ ok: true, deleted: Number(deleted.meta?.changes || 0), resource });
+  }
   if (req.method !== "PUT") return json({ error: "Méthode non prise en charge." }, 405);
   const declaredLength = Number(req.headers.get("Content-Length") || 0);
   if (declaredLength > 450000) return json({ error: "La sauvegarde dépasse 450 Ko." }, 413);
@@ -341,7 +345,7 @@ async function handle(req, env) {
   if (path === "/v1/cloud/token" && req.method === "POST") return cloudToken(req, env);
   if (path === "/v1/cloud/quota" && req.method === "GET") return cloudQuota(req, env);
   if ((path === '/v1/cloud/file' && ['GET','PUT'].includes(req.method)) || (path === '/v1/cloud/files' && req.method === 'GET')) return cloudFilesRoute(req,env,url);
-  if (path === "/v1/cloud/snapshot" && ["GET", "PUT"].includes(req.method)) return cloudSnapshot(req, env, url);
+  if (path === "/v1/cloud/snapshot" && ["GET", "PUT", "DELETE"].includes(req.method)) return cloudSnapshot(req, env, url);
   if (path === "/v1/admin/products/list" && req.method === "POST") {
     let data; try { data = await body(req); } catch { return json({ error: "JSON invalide." }, 400); }
     const owner = await managerOwner(data, env);

@@ -18,6 +18,7 @@ function fixture({ remote = null, onInitialRemote, onConflict, onLicenseRevoked 
     if (path.endsWith('/v1/status')) return statusResult.active ? response({ active: true }) : response({ active: false, revoked: true, error: 'Cette licence a été révoquée.' }, 403);
     if (path.endsWith('/v1/cloud/token')) return response({ token: 'renewed-cloud', expiresAt: new Date(Date.now()+3600000).toISOString() });
     if (path.includes('/v1/cloud/snapshot') && (init.method || 'GET') === 'GET') return response({ revision, snapshot: serverSnapshot });
+    if (path.includes('/v1/cloud/snapshot') && init.method === 'DELETE') { serverSnapshot = null; revision = 0; return response({ ok: true, deleted: 1 }); }
     if (path.includes('/v1/cloud/snapshot') && init.method === 'PUT') {
       if (body.expectedRevision !== revision) return response({ conflict: true, revision, snapshot: serverSnapshot }, 409);
       serverSnapshot = body.snapshot; revision += 1;
@@ -113,4 +114,19 @@ test('a revoked license is invalidated on the next online check without deleting
   const record = JSON.parse(f.db.get('appforge-cloud-entitlement-v1:DEMO_APP'));
   assert.equal(record.licenseToken, '');
   assert.equal(record.cloudToken, '');
+});
+
+test('deleteRemoteSnapshot deletes remote snapshot and clears sync history', async () => {
+  const f = fixture({ remote: { records: [{ id: 'remote' }] } });
+  await f.client.activate('APF-ABCDE-ABCDE-ABCDE-ABCDE');
+  const result = await f.client.deleteRemoteSnapshot('default');
+  assert.equal(result.ok, true);
+  assert.equal(f.calls.at(-1).method, 'DELETE');
+  assert.equal(f.calls.at(-1).path, '/v1/cloud/snapshot?resource=default');
+  assert.equal(f.calls.at(-1).headers.Authorization, 'Bearer cloud-signed');
+  assert.equal(f.serverSnapshot, null);
+  const record = JSON.parse(f.db.get('appforge-cloud-entitlement-v1:DEMO_APP'));
+  assert.equal(record.revisions.default, undefined);
+  assert.equal(record.fingerprints.default, undefined);
+  assert.deepEqual(f.local.records, [{ id: 'a', value: 10 }]);
 });

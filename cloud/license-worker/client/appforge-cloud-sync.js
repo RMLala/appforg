@@ -320,6 +320,17 @@
       record.revisions[resource] = Number(revision || 0);
       await this._save(record);
     }
+    async deleteRemoteSnapshot(resource = 'default') {
+      const token = await this._cloudToken();
+      const key = this._resource(resource);
+      const result = await this._request('/v1/cloud/snapshot?resource=' + encodeURIComponent(key), { method: 'DELETE' }, token);
+      const record = await this._record();
+      record.revisions ||= {}; record.fingerprints ||= {};
+      delete record.revisions[key]; delete record.fingerprints[key];
+      await this._save(record);
+      this._status({ state: 'cloud-deleted', resource: key, deleted: Number(result.deleted || 0) });
+      return result;
+    }
     async chooseRemote(resource = 'default') {
       const token = await this._cloudToken(), remote = await this._read(this._resource(resource), token);
       if (!remote.snapshot) return { state: 'empty' };

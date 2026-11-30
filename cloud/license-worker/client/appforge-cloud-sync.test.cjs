@@ -123,7 +123,7 @@ test('deleteRemoteSnapshot deletes remote snapshot and clears sync history', asy
   assert.equal(result.ok, true);
   assert.equal(f.calls.at(-1).method, 'DELETE');
   assert.equal(f.calls.at(-1).path, '/v1/cloud/snapshot?resource=default');
-  assert.equal(f.calls.at(-1).headers.Authorization, 'Bearer renewed-cloud');
+  assert.equal(f.calls.at(-1).headers.Authorization, 'Bearer cloud-signed');
   assert.equal(f.serverSnapshot, null);
   const record = JSON.parse(f.db.get('appforge-cloud-entitlement-v1:DEMO_APP'));
   assert.equal(record.revisions.default, undefined);

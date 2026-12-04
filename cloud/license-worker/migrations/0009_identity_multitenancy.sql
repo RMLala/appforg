@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS identity_memberships (
  membership_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL,
  role TEXT NOT NULL CHECK (role IN ('owner','administrator','manager','salesperson','cashier','stock_manager')),
  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','revoked')),
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(tenant_id,user_id),
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(tenant_id,user_id), UNIQUE(tenant_id,membership_id),
  FOREIGN KEY (tenant_id,user_id) REFERENCES identity_users(tenant_id,user_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS identity_stores (
@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS identity_stores (
 CREATE TABLE IF NOT EXISTS identity_membership_stores (
  tenant_id TEXT NOT NULL, membership_id TEXT NOT NULL, store_id TEXT NOT NULL, created_at TEXT NOT NULL,
  PRIMARY KEY(membership_id,store_id),
- FOREIGN KEY (membership_id) REFERENCES identity_memberships(membership_id) ON DELETE CASCADE,
+ FOREIGN KEY (tenant_id,membership_id) REFERENCES identity_memberships(tenant_id,membership_id) ON DELETE CASCADE,
  FOREIGN KEY (tenant_id,store_id) REFERENCES identity_stores(tenant_id,store_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS identity_sessions (
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS identity_sessions (
 CREATE TABLE IF NOT EXISTS identity_audit_log (
  event_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, actor_user_id TEXT, action TEXT NOT NULL,
  target_type TEXT, target_id TEXT, store_id TEXT, metadata_json TEXT, created_at TEXT NOT NULL,
+ FOREIGN KEY (tenant_id,actor_user_id) REFERENCES identity_users(tenant_id,user_id),
  FOREIGN KEY (tenant_id) REFERENCES identity_tenants(tenant_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_identity_users_tenant_status ON identity_users(tenant_id,status);

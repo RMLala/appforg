@@ -1,0 +1,26 @@
+name: AppForge License Worker tests
+on:
+  push:
+    branches: ["work/mada-commerce-identity-v1-implementation"]
+    paths:
+      - "cloud/license-worker/**"
+      - ".github/workflows/license-worker-tests.yml"
+  pull_request:
+    paths:
+      - "cloud/license-worker/**"
+      - ".github/workflows/license-worker-tests.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  worker-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check Worker syntax
+        run: node --check cloud/license-worker/src/index.js
+      - name: Run D1 integration tests
+        run: node --test cloud/license-worker/tests/*.test.mjs

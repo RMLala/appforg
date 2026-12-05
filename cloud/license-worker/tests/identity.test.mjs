@@ -1,0 +1,58 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import fs from 'node:fs';
+import {webcrypto} from 'node:crypto';
+globalThis.crypto ||= webcrypto;
+const {default:worker}=await import('../src/index.js');
+async function fixture(){
+ const sql=new DatabaseSync(':memory:');
+ const dir=new URL('../migrations/',import.meta.url);
+ for(const file of fs.readdirSync(dir).filter(f=>f.endsWith('.sql')).sort())sql.exec(fs.readFileSync(new URL(file,dir),'utf8'));
+ const DB={prepare(q){let b=[];return{bind(...v){b=v;return this},async first(){return sql.prepare(q).get(...b)||null},async all(){return{results:sql.prepare(q).all(...b)}},async run(){return{meta:{changes:Number(sql.prepare(q).run(...b).changes)}}}}},async batch(items){return Promise.all(items.map(x=>x.run()))}};
+ const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+ const env={DB,ADMIN_API_TOKEN:crypto.randomUUID(),CODE_HASH_PEPPER:crypto.randomUUID(),LICENSE_SIGNING_PRIVATE_JWK:JSON.stringify(await crypto.subtle.exportKey('jwk',keys.privateKey))};
+ const call=async(path,method='GET',body,token)=>{const r=await worker.fetch(new Request('https://qa.test'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})}),env);return{status:r.status,body:await r.json()}};
+ const admin=(p,m,b)=>call(p,m,b,env.ADMIN_API_TOKEN);
+ await admin('/admin/apps','POST',{productId:'MADACOMMERCE',name:'Synthetic Mada Commerce'});
+ const lic=await admin('/admin/licenses','POST',{productId:'MADACOMMERCE',customerName:'Synthetic identity QA',paymentReference:'SYNTHETIC-IDENTITY-QA',paymentConfirmed:true,plan:'annual',maxDevices:3});
+ assert.equal(lic.status,201);
+ const installationId='synthetic-mada-commerce-device-001';
+ const activation=await call('/v1/activate','POST',{productId:'MADACOMMERCE',code:lic.body.code,installationId});
+ assert.equal(activation.status,200);
+ const proof={productId:'MADACOMMERCE',installationId,licenseToken:activation.body.token};
+ return{sql,call,admin,lic:lic.body,activation:activation.body,proof,close(){sql.close()}};
+}
+test('Identity bootstrap, owner login, store/user management and audit are tenant-scoped',async()=>{
+ const s=await fixture();
+ try{
+  const status=await s.call('/v1/identity/status','POST',s.proof);assert.equal(status.status,200);assert.equal(status.body.configured,false);
+  const boot=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'Boutique QA',username:'owner.qa',displayName:'Owner QA',password:'LongPassphrase!2026',multiUserEnabled:true,multiStoreEnabled:true});
+  assert.equal(boot.status,201);assert.equal(boot.body.user.role,'owner');assert.ok(boot.body.sessionToken);
+  const second=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'Other tenant',username:'other',displayName:'Other',password:'LongPassphrase!2026'});
+  assert.equal(second.status,409);
+  const me=await s.call('/v1/identity/me','GET',undefined,boot.body.sessionToken);assert.equal(me.status,200);assert.equal(me.body.tenant.displayName,'Boutique QA');assert.equal(me.body.user.role,'owner');assert.equal(me.body.stores.length,1);
+  const store=await s.call('/v1/identity/stores','POST',{name:'Boutique Analakely',code:'ANALAKELY'},boot.body.sessionToken);assert.equal(store.status,201);
+  const created=await s.call('/v1/identity/users','POST',{username:'vendeur.01',displayName:'Vendeur QA',password:'AnotherLong!2026',role:'salesperson',storeIds:[boot.body.store.storeId]},boot.body.sessionToken);
+  assert.equal(created.status,201);assert.equal(created.body.user.role,'salesperson');
+  const login=await s.call('/v1/identity/login','POST',{productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username:'vendeur.01',password:'AnotherLong!2026'});
+  assert.equal(login.status,200);assert.equal(login.body.user.role,'salesperson');assert.equal(login.body.stores.length,1);
+  assert.equal((await s.call('/v1/identity/users','GET',undefined,login.body.sessionToken)).status,403);
+  assert.equal((await s.call('/v1/identity/stores','POST',{name:'Unauthorized store',code:'UNAUTH'},login.body.sessionToken)).status,403);
+  assert.equal((await s.call('/v1/identity/login','POST',{productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username:'vendeur.01',password:'wrong-password'})).status,401);
+  const audit=await s.call('/v1/identity/audit','GET',undefined,boot.body.sessionToken);assert.equal(audit.status,200);assert.ok(audit.body.items.some(x=>x.action==='user.create'));assert.ok(audit.body.items.some(x=>x.action==='store.create'));
+  assert.equal((await s.call('/v1/identity/logout','POST',{},login.body.sessionToken)).status,200);
+  assert.equal((await s.call('/v1/identity/me','GET',undefined,login.body.sessionToken)).status,401);
+  assert.equal((await s.call('/v1/identity/status','POST',{...s.proof,licenseToken:'forged'})).status,401);
+ }finally{s.close()}
+});
+test('Identity endpoints reject trial proof, weak passwords and unauthenticated access',async()=>{
+ const s=await fixture();
+ try{
+  const trialDevice='synthetic-trial-device-001';
+  const trial=await s.call('/v1/trial','POST',{productId:'MADACOMMERCE',installationId:trialDevice});assert.equal(trial.status,200);
+  const trialStatus=await s.call('/v1/identity/status','POST',{productId:'MADACOMMERCE',installationId:trialDevice,licenseToken:trial.body.token});assert.equal(trialStatus.status,403);
+  const weak=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'QA',username:'owner',displayName:'Owner',password:'123456',multiUserEnabled:true});assert.equal(weak.status,400);
+  assert.equal((await s.call('/v1/identity/users','GET')).status,401);
+ }finally{s.close()}
+});

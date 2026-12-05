@@ -334,11 +334,156 @@ async function adminQuotas(env) {
     licenses: licenses.results || []
   };
 }
+
+const IDENTITY_ROLES=new Set(["owner","administrator","manager","salesperson","cashier","stock_manager"]);
+const IDENTITY_ITERATIONS=310000;
+async function identityPassword(password,salt){
+ const material=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveBits"]);
+ return b64u(await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:IDENTITY_ITERATIONS,hash:"SHA-256"},material,256));
+}
+async function identityNewPassword(password){const salt=crypto.getRandomValues(new Uint8Array(16));return{salt:b64u(salt),hash:await identityPassword(password,salt),iterations:IDENTITY_ITERATIONS};}
+function identityUsername(v){return String(v||"").trim().normalize("NFKC");}
+function identityValidPassword(v){return typeof v==="string"&&v.length>=10&&v.length<=128&&!/^\s|\s$/.test(v);}
+async function identityLicenseProof(d,env){
+ const productId=String(d?.productId||"").trim().toUpperCase(),installationId=String(d?.installationId||"").trim();
+ if(!validId(productId)||installationId.length<16||installationId.length>120||typeof d?.licenseToken!=="string"||d.licenseToken.length>8192)return{error:"Preuve de licence ou appareil invalide.",status:400};
+ let c;try{c=await verifySignedToken(env,d.licenseToken)}catch{return{error:"Preuve de licence invalide ou expirée.",status:401}}
+ const installationHash=await digest(installationId);
+ if(c.v!==1||c.app!==productId||c.install!==installationHash||typeof c.license!=="string"||c.kind==="trial")return{error:"Une licence payante active est requise pour gérer les comptes.",status:403};
+ const l=await env.DB.prepare("SELECT status,paid_confirmed,expires_at FROM licenses WHERE id=? AND product_id=?").bind(c.license,productId).first();
+ if(!l||l.status!=="active"||!l.paid_confirmed||(l.expires_at&&Date.parse(l.expires_at)<=Date.now()))return{error:"Licence inactive ou expirée.",status:403};
+ const a=await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(c.license,installationHash).first();
+ if(!a)return{error:"Cet appareil n’est plus autorisé.",status:403};
+ return{productId,licenseId:c.license,installationHash};
+}
+async function identityAudit(env,tenantId,actorUserId,action,targetType=null,targetId=null,storeId=null,metadata={}){
+ await env.DB.prepare("INSERT INTO identity_audit_log(event_id,tenant_id,actor_user_id,action,target_type,target_id,store_id,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),tenantId,actorUserId||null,action,targetType,targetId,storeId,JSON.stringify(metadata).slice(0,2000),new Date().toISOString()).run();
+}
+async function identitySession(req,env){
+ const raw=(req.headers.get("Authorization")||"").replace(/^Bearer\s+/i,"").trim();if(raw.length<32||raw.length>256)return null;
+ const now=new Date().toISOString(),hash=await digest(raw);
+ const r=await env.DB.prepare("SELECT s.session_id AS sessionId,s.tenant_id AS tenantId,s.user_id AS userId,s.expires_at AS expiresAt,u.username,u.display_name AS displayName,u.status AS userStatus,m.membership_id AS membershipId,m.role,m.status AS membershipStatus,t.product_id AS productId,t.license_id AS licenseId,t.status AS tenantStatus,t.multi_user_enabled AS multiUserEnabled,t.multi_store_enabled AS multiStoreEnabled FROM identity_sessions s JOIN identity_users u ON u.tenant_id=s.tenant_id AND u.user_id=s.user_id JOIN identity_memberships m ON m.tenant_id=s.tenant_id AND m.user_id=s.user_id JOIN identity_tenants t ON t.tenant_id=s.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? LIMIT 1").bind(hash,now).first();
+ if(!r||r.userStatus!=="active"||r.membershipStatus!=="active"||r.tenantStatus!=="active")return null;
+ await env.DB.prepare("UPDATE identity_sessions SET last_seen_at=? WHERE session_id=?").bind(now,r.sessionId).run();return r;
+}
+function identityCanManage(c){return!!c&&["owner","administrator"].includes(c.role);}
+async function identityCreateSession(env,tenantId,userId,deviceHash=null){
+ const token=b64u(crypto.getRandomValues(new Uint8Array(32))),now=new Date(),expiresAt=new Date(now.getTime()+12*3600000).toISOString();
+ await env.DB.prepare("INSERT INTO identity_sessions(session_id,tenant_id,user_id,token_hash,device_hash,created_at,expires_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),tenantId,userId,await digest(token),deviceHash,now.toISOString(),expiresAt,now.toISOString()).run();return{token,expiresAt};
+}
+async function identityRoute(req,env,url,path){
+ let d={};if(["POST","PATCH","PUT"].includes(req.method)){try{d=await body(req)}catch{return json({error:"JSON invalide."},400)}}
+ if(path==="/v1/identity/status"&&req.method==="POST"){
+  const p=await identityLicenseProof(d,env);if(p.error)return json({error:p.error},p.status);
+  const t=await env.DB.prepare("SELECT tenant_id AS tenantId,display_name AS displayName,multi_user_enabled AS multiUserEnabled,multi_store_enabled AS multiStoreEnabled,status FROM identity_tenants WHERE product_id=? AND license_id=?").bind(p.productId,p.licenseId).first();
+  return json({configured:!!t,tenant:t?{...t,multiUserEnabled:!!t.multiUserEnabled,multiStoreEnabled:!!t.multiStoreEnabled}:null});
+ }
+ if(path==="/v1/identity/bootstrap"&&req.method==="POST"){
+  const p=await identityLicenseProof(d,env);if(p.error)return json({error:p.error},p.status);
+  const tenantName=String(d.tenantName||"").trim(),username=identityUsername(d.username),displayName=String(d.displayName||"").trim();
+  if(tenantName.length<2||tenantName.length>100||username.length<3||username.length>40||!/^[\p{L}\p{N}._-]+$/u.test(username)||displayName.length<2||displayName.length>80||!identityValidPassword(d.password))return json({error:"Nom du commerce, identifiant, nom affiché ou mot de passe invalide (10 caractères minimum)."},400);
+  if(await env.DB.prepare("SELECT tenant_id FROM identity_tenants WHERE product_id=? AND license_id=?").bind(p.productId,p.licenseId).first())return json({error:"Espace déjà initialisé. Connectez-vous avec le compte propriétaire."},409);
+  const now=new Date().toISOString(),tenantId=crypto.randomUUID(),userId=crypto.randomUUID(),membershipId=crypto.randomUUID(),storeId=crypto.randomUUID(),pass=await identityNewPassword(d.password);
+  try{await env.DB.batch([
+   env.DB.prepare("INSERT INTO identity_tenants(tenant_id,product_id,license_id,display_name,multi_user_enabled,multi_store_enabled,status,created_at,updated_at) VALUES(?,?,?,?,?,?, 'active',?,?)").bind(tenantId,p.productId,p.licenseId,tenantName,d.multiUserEnabled===true?1:0,d.multiStoreEnabled===true?1:0,now,now),
+   env.DB.prepare("INSERT INTO identity_users(user_id,tenant_id,username,username_normalized,display_name,password_hash,password_salt,password_iterations,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'active',?,?)").bind(userId,tenantId,username,username.toLocaleLowerCase("und"),displayName,pass.hash,pass.salt,pass.iterations,now,now),
+   env.DB.prepare("INSERT INTO identity_memberships(membership_id,tenant_id,user_id,role,status,created_at,updated_at) VALUES(?,?,?,'owner','active',?,?)").bind(membershipId,tenantId,userId,now,now),
+   env.DB.prepare("INSERT INTO identity_stores(store_id,tenant_id,store_code,name,status,created_at,updated_at) VALUES(?,?, 'PRINCIPAL',?,'active',?,?)").bind(storeId,tenantId,tenantName,now,now),
+   env.DB.prepare("INSERT INTO identity_membership_stores(tenant_id,membership_id,store_id,created_at) VALUES(?,?,?,?)").bind(tenantId,membershipId,storeId,now)
+  ])}catch{return json({error:"Initialisation impossible. Vérifiez que la migration D1 0009 est appliquée."},409)}
+  await identityAudit(env,tenantId,userId,"tenant.bootstrap","tenant",tenantId,storeId,{multiUserEnabled:d.multiUserEnabled===true,multiStoreEnabled:d.multiStoreEnabled===true});
+  const s=await identityCreateSession(env,tenantId,userId,p.installationHash);
+  return json({ok:true,tenant:{tenantId,displayName:tenantName,multiUserEnabled:d.multiUserEnabled===true,multiStoreEnabled:d.multiStoreEnabled===true},user:{userId,username,displayName,role:"owner"},store:{storeId,name:tenantName,code:"PRINCIPAL"},sessionToken:s.token,expiresAt:s.expiresAt},201);
+ }
+ if(path==="/v1/identity/login"&&req.method==="POST"){
+  const productId=String(d.productId||"").trim().toUpperCase(),tenantId=String(d.tenantId||"").trim(),username=identityUsername(d.username);
+  if(!validId(productId)||tenantId.length<20||username.length<3||typeof d.password!=="string"||d.password.length>128)return json({error:"Identifiants invalides."},400);
+  const r=await env.DB.prepare("SELECT u.user_id AS userId,u.tenant_id AS tenantId,u.username,u.display_name AS displayName,u.password_hash AS passwordHash,u.password_salt AS passwordSalt,u.status AS userStatus,m.role,m.membership_id AS membershipId,m.status AS membershipStatus,t.product_id AS productId,t.display_name AS tenantName,t.multi_user_enabled AS multiUserEnabled,t.multi_store_enabled AS multiStoreEnabled,t.status AS tenantStatus FROM identity_users u JOIN identity_memberships m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id JOIN identity_tenants t ON t.tenant_id=u.tenant_id WHERE u.tenant_id=? AND t.product_id=? AND u.username_normalized=? LIMIT 1").bind(tenantId,productId,username.toLocaleLowerCase("und")).first();
+  if(!r||r.userStatus!=="active"||r.membershipStatus!=="active"||r.tenantStatus!=="active")return json({error:"Identifiant ou mot de passe incorrect."},401);
+  const actual=await identityPassword(d.password,from64u(r.passwordSalt));if(!safeEqual(actual,r.passwordHash))return json({error:"Identifiant ou mot de passe incorrect."},401);
+  const s=await identityCreateSession(env,tenantId,r.userId,typeof d.deviceHash==="string"?d.deviceHash.slice(0,128):null),now=new Date().toISOString();
+  await env.DB.prepare("UPDATE identity_users SET last_login_at=?,updated_at=? WHERE tenant_id=? AND user_id=?").bind(now,now,tenantId,r.userId).run();
+  await identityAudit(env,tenantId,r.userId,"user.login","user",r.userId);
+  const stores=await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? AND s.status='active' ORDER BY s.name").bind(tenantId,r.membershipId).all();
+  return json({ok:true,tenant:{tenantId,displayName:r.tenantName,multiUserEnabled:!!r.multiUserEnabled,multiStoreEnabled:!!r.multiStoreEnabled},user:{userId:r.userId,username:r.username,displayName:r.displayName,role:r.role},stores:stores.results||[],sessionToken:s.token,expiresAt:s.expiresAt});
+ }
+ if(path==="/v1/identity/logout"&&req.method==="POST"){
+  const c=await identitySession(req,env);if(!c)return json({error:"Session invalide ou expirée."},401);
+  await env.DB.prepare("UPDATE identity_sessions SET revoked_at=? WHERE session_id=?").bind(new Date().toISOString(),c.sessionId).run();await identityAudit(env,c.tenantId,c.userId,"user.logout","user",c.userId);return json({ok:true});
+ }
+ const c=await identitySession(req,env);if(!c)return json({error:"Session utilisateur requise ou expirée."},401);
+ if(path==="/v1/identity/me"&&req.method==="GET"){
+  const stores=await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? AND s.status='active' ORDER BY s.name").bind(c.tenantId,c.membershipId).all();
+  return json({tenant:{tenantId:c.tenantId,displayName:c.displayName,multiUserEnabled:!!c.multiUserEnabled,multiStoreEnabled:!!c.multiStoreEnabled},user:{userId:c.userId,username:c.username,displayName:c.displayName,role:c.role},stores:stores.results||[],expiresAt:c.expiresAt});
+ }
+ if(path==="/v1/identity/users"&&req.method==="GET"){
+  if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);
+  const r=await env.DB.prepare("SELECT u.user_id AS userId,u.username,u.display_name AS displayName,u.status,m.role,u.created_at AS createdAt,u.last_login_at AS lastLoginAt FROM identity_users u JOIN identity_memberships m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id WHERE u.tenant_id=? ORDER BY u.created_at").bind(c.tenantId).all();return json({items:r.results||[]});
+ }
+ if(path==="/v1/identity/users"&&req.method==="POST"){
+  if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);if(!c.multiUserEnabled)return json({error:"Option multi-utilisateur désactivée."},409);
+  const username=identityUsername(d.username),displayName=String(d.displayName||"").trim(),role=String(d.role||"salesperson"),ids=Array.isArray(d.storeIds)?[...new Set(d.storeIds.map(String))]:[];
+  if(username.length<3||username.length>40||!/^[\p{L}\p{N}._-]+$/u.test(username)||displayName.length<2||displayName.length>80||!identityValidPassword(d.password)||!IDENTITY_ROLES.has(role)||role==="owner"||(c.role!=="owner"&&role==="administrator")||!ids.length)return json({error:"Identifiant, mot de passe, rôle ou boutiques invalides."},400);
+  const q="SELECT store_id FROM identity_stores WHERE tenant_id=? AND status='active' AND store_id IN ("+ids.map(()=>"?").join(",")+")";
+  const allowed=await env.DB.prepare(q).bind(c.tenantId,...ids).all();if((allowed.results||[]).length!==ids.length)return json({error:"Boutique inconnue ou inactive."},400);
+  const p=await identityNewPassword(d.password),uid=crypto.randomUUID(),mid=crypto.randomUUID(),now=new Date().toISOString();
+  try{await env.DB.batch([
+   env.DB.prepare("INSERT INTO identity_users(user_id,tenant_id,username,username_normalized,display_name,password_hash,password_salt,password_iterations,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?, 'active',?,?)").bind(uid,c.tenantId,username,username.toLocaleLowerCase("und"),displayName,p.hash,p.salt,p.iterations,now,now),
+   env.DB.prepare("INSERT INTO identity_memberships(membership_id,tenant_id,user_id,role,status,created_at,updated_at) VALUES(?,?,?,?,'active',?,?)").bind(mid,c.tenantId,uid,role,now,now),
+   ...ids.map(id=>env.DB.prepare("INSERT INTO identity_membership_stores(tenant_id,membership_id,store_id,created_at) VALUES(?,?,?,?)").bind(c.tenantId,mid,id,now))
+  ])}catch{return json({error:"Création impossible : identifiant déjà utilisé ou contrainte de données."},409)}
+  await identityAudit(env,c.tenantId,c.userId,"user.create","user",uid,null,{role,storeIds:ids});return json({ok:true,user:{userId:uid,username,displayName,role,status:"active",storeIds:ids}},201);
+ }
+ const ur=path.match(/^\/v1\/identity\/users\/([0-9a-f-]{36})$/i);
+ if(ur&&req.method==="PATCH"){
+  if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);
+  const t=await env.DB.prepare("SELECT role FROM identity_memberships WHERE tenant_id=? AND user_id=?").bind(c.tenantId,ur[1]).first();if(!t)return json({error:"Utilisateur introuvable."},404);
+  if(t.role==="owner"||(c.role!=="owner"&&t.role==="administrator"))return json({error:"Ce compte ne peut pas être modifié."},403);
+  if(d.status!==undefined&&!["active","disabled"].includes(d.status))return json({error:"État invalide."},400);
+  if(d.role!==undefined&&(!IDENTITY_ROLES.has(d.role)||d.role==="owner"||(c.role!=="owner"&&d.role==="administrator")))return json({error:"Rôle invalide."},400);
+  const now=new Date().toISOString();if(d.status!==undefined)await env.DB.prepare("UPDATE identity_users SET status=?,updated_at=? WHERE tenant_id=? AND user_id=?").bind(d.status,now,c.tenantId,ur[1]).run();
+  if(d.role!==undefined)await env.DB.prepare("UPDATE identity_memberships SET role=?,updated_at=? WHERE tenant_id=? AND user_id=?").bind(d.role,now,c.tenantId,ur[1]).run();
+  if(d.status==="disabled")await env.DB.prepare("UPDATE identity_sessions SET revoked_at=? WHERE tenant_id=? AND user_id=? AND revoked_at IS NULL").bind(now,c.tenantId,ur[1]).run();
+  await identityAudit(env,c.tenantId,c.userId,"user.update","user",ur[1],null,{status:d.status||null,role:d.role||null});return json({ok:true});
+ }
+ if(path==="/v1/identity/stores"&&req.method==="GET"){
+  const q=identityCanManage(c)
+   ?await env.DB.prepare("SELECT store_id AS storeId,store_code AS code,name,status,created_at AS createdAt FROM identity_stores WHERE tenant_id=? ORDER BY name").bind(c.tenantId).all()
+   :await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name,s.status,s.created_at AS createdAt FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? ORDER BY s.name").bind(c.tenantId,c.membershipId).all();
+  return json({items:q.results||[]});
+ }
+ if(path==="/v1/identity/stores"&&req.method==="POST"){
+  if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);if(!c.multiStoreEnabled)return json({error:"Option multi-boutique désactivée."},409);
+  const name=String(d.name||"").trim(),code=String(d.code||"").trim().toUpperCase().replace(/[^A-Z0-9_-]/g,"_");if(name.length<2||name.length>100||code.length<2||code.length>24)return json({error:"Nom ou code boutique invalide."},400);
+  const sid=crypto.randomUUID(),now=new Date().toISOString();try{await env.DB.prepare("INSERT INTO identity_stores(store_id,tenant_id,store_code,name,status,created_at,updated_at) VALUES(?,?,?,?,'active',?,?)").bind(sid,c.tenantId,code,name,now,now).run()}catch{return json({error:"Code boutique déjà utilisé."},409)}
+  await env.DB.prepare("INSERT INTO identity_membership_stores(tenant_id,membership_id,store_id,created_at) VALUES(?,?,?,?)").bind(c.tenantId,c.membershipId,sid,now).run();await identityAudit(env,c.tenantId,c.userId,"store.create","store",sid,sid,{code,name});return json({ok:true,store:{storeId:sid,code,name,status:"active"}},201);
+ }
+ const ar=path.match(/^\/v1\/identity\/users\/([0-9a-f-]{36})\/stores$/i);
+ if(ar&&req.method==="PUT"){
+  if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);
+  const t=await env.DB.prepare("SELECT membership_id AS membershipId,role FROM identity_memberships WHERE tenant_id=? AND user_id=?").bind(c.tenantId,ar[1]).first();if(!t||t.role==="owner")return json({error:"Utilisateur introuvable ou propriétaire non modifiable."},404);
+  const ids=Array.isArray(d.storeIds)?[...new Set(d.storeIds.map(String))]:[];if(!ids.length)return json({error:"Au moins une boutique est requise."},400);
+  const q="SELECT store_id FROM identity_stores WHERE tenant_id=? AND status='active' AND store_id IN ("+ids.map(()=>"?").join(",")+")";
+  const st=await env.DB.prepare(q).bind(c.tenantId,...ids).all();if((st.results||[]).length!==ids.length)return json({error:"Boutique inconnue ou inactive."},400);
+  const now=new Date().toISOString();await env.DB.prepare("DELETE FROM identity_membership_stores WHERE tenant_id=? AND membership_id=?").bind(c.tenantId,t.membershipId).run();
+  await env.DB.batch(ids.map(id=>env.DB.prepare("INSERT INTO identity_membership_stores(tenant_id,membership_id,store_id,created_at) VALUES(?,?,?,?)").bind(c.tenantId,t.membershipId,id,now)));
+  await identityAudit(env,c.tenantId,c.userId,"user.stores.assign","user",ar[1],null,{storeIds:ids});return json({ok:true,storeIds:ids});
+ }
+ if(path==="/v1/identity/audit"&&req.method==="GET"){
+  if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);
+  const limit=Math.max(1,Math.min(200,Number(url.searchParams.get("limit"))||100));
+  const r=await env.DB.prepare("SELECT a.event_id AS eventId,a.actor_user_id AS actorUserId,u.username AS actorUsername,a.action,a.target_type AS targetType,a.target_id AS targetId,a.store_id AS storeId,a.metadata_json AS metadata,a.created_at AS createdAt FROM identity_audit_log a LEFT JOIN identity_users u ON u.tenant_id=a.tenant_id AND u.user_id=a.actor_user_id WHERE a.tenant_id=? ORDER BY a.created_at DESC LIMIT ?").bind(c.tenantId,limit).all();
+  return json({items:(r.results||[]).map(x=>({...x,metadata:(()=>{try{return JSON.parse(x.metadata||"{}")}catch{return {}}})()}))});
+ }
+ return json({error:"Route identité inconnue."},404);
+}
+
 async function handle(req, env) {
   const url = new URL(req.url), path = url.pathname.replace(/\/$/, "") || "/";
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
   if (path === "/health" && req.method === "GET") return json({ ok: true, service: "AppForge License API", time: new Date().toISOString() });
   if (path === "/v1/config" && req.method === "GET") return json({ publicKey: await publicKey(env), protocol: "appforge-license-v1" });
+  if (path.startsWith("/v1/identity/")) return identityRoute(req, env, url, path);
   if (path === "/v1/activate" && req.method === "POST") return activate(req, env);
   if (path === "/v1/trial" && req.method === "POST") return startTrial(req, env);
   if (path === "/v1/status" && req.method === "POST") return checkStatus(req, env);

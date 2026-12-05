@@ -362,7 +362,7 @@ async function identityAudit(env,tenantId,actorUserId,action,targetType=null,tar
 async function identitySession(req,env){
  const raw=(req.headers.get("Authorization")||"").replace(/^Bearer\s+/i,"").trim();if(raw.length<32||raw.length>256)return null;
  const now=new Date().toISOString(),hash=await digest(raw);
- const r=await env.DB.prepare("SELECT s.session_id AS sessionId,s.tenant_id AS tenantId,s.user_id AS userId,s.expires_at AS expiresAt,u.username,u.display_name AS displayName,u.status AS userStatus,m.membership_id AS membershipId,m.role,m.status AS membershipStatus,t.product_id AS productId,t.license_id AS licenseId,t.status AS tenantStatus,t.multi_user_enabled AS multiUserEnabled,t.multi_store_enabled AS multiStoreEnabled FROM identity_sessions s JOIN identity_users u ON u.tenant_id=s.tenant_id AND u.user_id=s.user_id JOIN identity_memberships m ON m.tenant_id=s.tenant_id AND m.user_id=s.user_id JOIN identity_tenants t ON t.tenant_id=s.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? LIMIT 1").bind(hash,now).first();
+ const r=await env.DB.prepare("SELECT s.session_id AS sessionId,s.tenant_id AS tenantId,s.user_id AS userId,s.expires_at AS expiresAt,u.username,u.display_name AS displayName,u.status AS userStatus,m.membership_id AS membershipId,m.role,m.status AS membershipStatus,t.product_id AS productId,t.license_id AS licenseId,t.display_name AS tenantDisplayName,t.status AS tenantStatus,t.multi_user_enabled AS multiUserEnabled,t.multi_store_enabled AS multiStoreEnabled FROM identity_sessions s JOIN identity_users u ON u.tenant_id=s.tenant_id AND u.user_id=s.user_id JOIN identity_memberships m ON m.tenant_id=s.tenant_id AND m.user_id=s.user_id JOIN identity_tenants t ON t.tenant_id=s.tenant_id WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? LIMIT 1").bind(hash,now).first();
  if(!r||r.userStatus!=="active"||r.membershipStatus!=="active"||r.tenantStatus!=="active")return null;
  await env.DB.prepare("UPDATE identity_sessions SET last_seen_at=? WHERE session_id=?").bind(now,r.sessionId).run();return r;
 }
@@ -414,7 +414,7 @@ async function identityRoute(req,env,url,path){
  const c=await identitySession(req,env);if(!c)return json({error:"Session utilisateur requise ou expirée."},401);
  if(path==="/v1/identity/me"&&req.method==="GET"){
   const stores=await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? AND s.status='active' ORDER BY s.name").bind(c.tenantId,c.membershipId).all();
-  return json({tenant:{tenantId:c.tenantId,displayName:c.displayName,multiUserEnabled:!!c.multiUserEnabled,multiStoreEnabled:!!c.multiStoreEnabled},user:{userId:c.userId,username:c.username,displayName:c.displayName,role:c.role},stores:stores.results||[],expiresAt:c.expiresAt});
+  return json({tenant:{tenantId:c.tenantId,displayName:c.tenantDisplayName,multiUserEnabled:!!c.multiUserEnabled,multiStoreEnabled:!!c.multiStoreEnabled},user:{userId:c.userId,username:c.username,displayName:c.displayName,role:c.role},stores:stores.results||[],expiresAt:c.expiresAt});
  }
  if(path==="/v1/identity/users"&&req.method==="GET"){
   if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);

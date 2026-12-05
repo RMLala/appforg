@@ -447,6 +447,7 @@ async function identityRoute(req,env,url,path){
    env.DB.prepare("INSERT INTO identity_stores(store_id,tenant_id,store_code,name,status,created_at,updated_at) VALUES(?,?, 'PRINCIPAL',?,'active',?,?)").bind(storeId,tenantId,tenantName,now,now),
    env.DB.prepare("INSERT INTO identity_membership_stores(tenant_id,membership_id,store_id,created_at) VALUES(?,?,?,?)").bind(tenantId,membershipId,storeId,now)
   ])}catch{return json({error:"Initialisation impossible. Vérifiez que la migration D1 0009 est appliquée."},409)}
+  try { await env.DB.prepare("INSERT OR IGNORE INTO cloud_snapshots(access_id,product_id,resource,revision,payload,updated_at) SELECT access_id,product_id,?,revision,payload,updated_at FROM cloud_snapshots WHERE access_id=? AND product_id=? AND resource='default'").bind("store_"+storeId,p.licenseId,p.productId).run(); } catch {}
   await identityAudit(env,tenantId,userId,"tenant.bootstrap","tenant",tenantId,storeId,{multiUserEnabled:d.multiUserEnabled===true,multiStoreEnabled:d.multiStoreEnabled===true});
   const s=await identityCreateSession(env,tenantId,userId,p.installationHash);
   return json({ok:true,tenant:{tenantId,displayName:tenantName,multiUserEnabled:d.multiUserEnabled===true,multiStoreEnabled:d.multiStoreEnabled===true},user:{userId,username,displayName,role:"owner"},store:{storeId,name:tenantName,code:"PRINCIPAL"},sessionToken:s.token,expiresAt:s.expiresAt},201);

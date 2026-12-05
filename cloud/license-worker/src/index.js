@@ -42,11 +42,11 @@ async function consumeCloudRequest(env, productId, accessId, limit) {
   const row=await env.DB.prepare("INSERT INTO cloud_usage_daily(access_id,product_id,day,requests) VALUES(?,?,?,1) ON CONFLICT(access_id,product_id,day) DO UPDATE SET requests=requests+1 WHERE requests<? RETURNING requests").bind(accessId,productId,day,limit).first();
   return !!row;
 }
-async function issueCloudToken(env, productId, accessId, installationHash, scope = "license") {
+async function issueCloudToken(env, productId, accessId, installationHash, scope = "license", extraClaims = {}) {
   const rights=await cloudRights(env,productId,accessId,scope);
   if(!rights.enabled)return {enabled:false};
   const expiresAt = new Date(Math.min(Date.now()+6*3600000,rights.expiresAt?Date.parse(rights.expiresAt):Infinity)).toISOString();
-  return { enabled:true, token: await signedToken(env, { v: 1, kind: "cloud", scope, product: productId, access: accessId, install: installationHash, iat: new Date().toISOString(), exp: expiresAt }), expiresAt, maxBytes:rights.maxBytes, requestsDay:rights.requestsDay };
+  return { enabled:true, token: await signedToken(env, { v: 1, kind: "cloud", scope, product: productId, access: accessId, install: installationHash, ...extraClaims, iat: new Date().toISOString(), exp: expiresAt }), expiresAt, maxBytes:rights.maxBytes, requestsDay:rights.requestsDay };
 }
 async function cloudToken(req, env) {
   const data = await body(req), productId = String(data.productId || "").trim().toUpperCase(), installationId = String(data.installationId || "").trim();
@@ -67,10 +67,19 @@ async function cloudToken(req, env) {
   const activation = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(claims.license, install).first();
   if (!activation) return json({ error: "Cet appareil n’est plus autorisé." }, 403);
   await env.DB.prepare("UPDATE activations SET last_seen=? WHERE license_id=? AND installation_hash=?").bind(new Date().toISOString(), claims.license, install).run();
+  const tenant = await env.DB.prepare("SELECT tenant_id AS tenantId,multi_user_enabled AS multiUserEnabled FROM identity_tenants WHERE product_id=? AND license_id=? AND status='active'").bind(productId,claims.license).first();
+  let identityClaims = {};
+  if (tenant?.multiUserEnabled === 1) {
+    const identityToken = String(data.identitySessionToken || "").trim();
+    if (identityToken.length < 32 || identityToken.length > 256) return json({ error: "Connectez-vous avec votre compte utilisateur avant la synchronisation Cloud." }, 401);
+    const ctx = await identitySession(new Request(req.url,{headers:{Authorization:`Bearer ${identityToken}`}}),env);
+    if (!ctx || ctx.tenantId !== tenant.tenantId || ctx.licenseId !== claims.license || ctx.productId !== productId) return json({ error: "Session utilisateur invalide, expirée ou liée à un autre espace." }, 403);
+    identityClaims = { identityTenant:ctx.tenantId, identityUser:ctx.userId, identityMembership:ctx.membershipId, identityRole:ctx.role, identitySessionHash:await digest(identityToken) };
+  }
   const rights=await cloudRights(env,productId,claims.license,"license");
   if(!rights.enabled)return json({error:"Accès Cloud désactivé pour cette licence."},403);
   if(!await consumeCloudRequest(env,productId,claims.license,rights.requestsDay))return json({error:"Quota journalier Cloud atteint."},429);
-  return json({ ok: true, ...(await issueCloudToken(env, productId, claims.license, install)), offline: false });
+  return json({ ok: true, ...(await issueCloudToken(env, productId, claims.license, install, "license", identityClaims)), offline: false });
 }
 // Authenticated D1 and R2 quota metrics; R2 requires the private FILE_BUCKET binding and migration 0008.
 async function cloudQuota(req, env) {
@@ -127,6 +136,45 @@ async function cloudFilesRoute(req, env, url) {
   if (!await consumeCloudRequest(env,claims.product,claims.access,rights.requestsDay)) return json({ error: 'Quota journalier Cloud atteint.' }, 429);
   return r2Files(req,env,url,claims);
 }
+
+function identitySnapshotWriteAllowed(role,before,after){
+ if(["owner","administrator","manager"].includes(role))return true;
+ const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+ const oldTx=Array.isArray(before?.transactions)?before.transactions:[],newTx=Array.isArray(after?.transactions)?after.transactions:[];
+ if(newTx.length<oldTx.length)return false;
+ for(let i=0;i<oldTx.length;i++)if(!same(oldTx[i],newTx[i]))return false;
+ const added=newTx.slice(oldTx.length);
+ const oldProducts=new Map((before?.products||[]).map(x=>[String(x.id),x])),newProducts=new Map((after?.products||[]).map(x=>[String(x.id),x]));
+ if(role==="salesperson"||role==="cashier"){
+  if(!same(before?.contacts,after?.contacts)||!same(before?.settings,after?.settings)||Number(before?.cashOpening||0)!==Number(after?.cashOpening||0))return false;
+  if(added.some(t=>t?.type!=="sale"&&(role!=="cashier"||!["cashin","cashout"].includes(t?.type))))return false;
+  for(const [id,p] of oldProducts){const n=newProducts.get(id);if(!n)return false;const oldQty=Number(p.qty)||0,newQty=Number(n.qty)||0;const a={...p},b={...n};delete a.qty;delete b.qty;if(!same(a,b)||newQty>oldQty)return false;}
+  if(newProducts.size!==oldProducts.size)return false;
+  return true;
+ }
+ if(role==="stock_manager"){
+  if(!same(before?.contacts,after?.contacts)||!same(before?.settings,after?.settings)||Number(before?.cashOpening||0)!==Number(after?.cashOpening||0))return false;
+  if(added.some(t=>!["purchase","stock_adjustment"].includes(t?.type)))return false;
+  return true;
+ }
+ return false;
+}
+async function identityCloudAccess(env,claims,resource,write=false){
+ const tenant=await env.DB.prepare("SELECT tenant_id AS tenantId,multi_user_enabled AS multiUserEnabled FROM identity_tenants WHERE product_id=? AND license_id=? AND status='active'").bind(claims.product,claims.access).first();
+ if(!tenant||tenant.multiUserEnabled!==1)return claims.identityTenant?{error:"Jeton utilisateur inattendu."}:null;
+ if(!claims.identityTenant||!claims.identityUser||!claims.identityMembership||!claims.identitySessionHash||claims.identityTenant!==tenant.tenantId)return{error:"Une session utilisateur est obligatoire."};
+ const now=new Date().toISOString();
+ const session=await env.DB.prepare("SELECT s.session_id AS sessionId,s.user_id AS userId,m.role,m.status AS membershipStatus,u.status AS userStatus,t.status AS tenantStatus FROM identity_sessions s JOIN identity_users u ON u.tenant_id=s.tenant_id AND u.user_id=s.user_id JOIN identity_memberships m ON m.tenant_id=s.tenant_id AND m.user_id=s.user_id JOIN identity_tenants t ON t.tenant_id=s.tenant_id WHERE s.token_hash=? AND s.tenant_id=? AND s.user_id=? AND s.revoked_at IS NULL AND s.expires_at>?").bind(claims.identitySessionHash,claims.identityTenant,claims.identityUser,now).first();
+ if(!session||session.userStatus!=="active"||session.membershipStatus!=="active"||session.tenantStatus!=="active"||session.role!==claims.identityRole)return{error:"Session utilisateur révoquée ou non autorisée."};
+ const match=String(resource||"").match(/^store_([0-9a-f-]{36})$/i);if(!match)return{error:"La synchronisation multi-boutique exige une ressource propre à une boutique."};
+ const store=await env.DB.prepare("SELECT store_id FROM identity_stores WHERE tenant_id=? AND store_id=? AND status='active'").bind(tenant.tenantId,match[1]).first();if(!store)return{error:"Boutique inconnue ou inactive."};
+ if(!["owner","administrator"].includes(session.role)){
+  const assigned=await env.DB.prepare("SELECT 1 AS allowed FROM identity_membership_stores WHERE tenant_id=? AND membership_id=? AND store_id=?").bind(tenant.tenantId,claims.identityMembership,match[1]).first();
+  if(!assigned)return{error:"Ce compte n’est pas affecté à cette boutique."};
+ }
+ return{tenantId:tenant.tenantId,userId:session.userId,role:session.role,storeId:match[1],sessionId:session.sessionId,writeAllowed:write};
+}
+
 async function cloudSnapshot(req, env, url) {
   let claims; try { claims = await verifySignedToken(env, req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "")); } catch { return json({ error: "Jeton Cloud invalide ou expiré." }, 401); }
   if (claims.kind !== "cloud" || !validId(claims.product) || typeof claims.access !== "string" || typeof claims.install !== "string") return json({ error: "Jeton Cloud invalide." }, 403);
@@ -146,6 +194,8 @@ async function cloudSnapshot(req, env, url) {
   if(!await consumeCloudRequest(env,claims.product,claims.access,rights.requestsDay))return json({error:"Quota journalier Cloud atteint."},429);
   const resource = String(url.searchParams.get("resource") || "default");
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(resource)) return json({ error: "Identifiant de sauvegarde invalide." }, 400);
+  const identity = await identityCloudAccess(env,claims,resource,req.method==="PUT");
+  if (identity?.error) return json({error:identity.error},403);
   const read = async () => {
     const row = await env.DB.prepare("SELECT revision,payload,updated_at AS updatedAt FROM cloud_snapshots WHERE access_id=? AND product_id=? AND resource=?").bind(claims.access, claims.product, resource).first();
     return row ? { resource, revision: row.revision, snapshot: JSON.parse(row.payload), updatedAt: row.updatedAt } : { resource, revision: 0, snapshot: null };
@@ -168,6 +218,7 @@ async function cloudSnapshot(req, env, url) {
   const current = await read();
   if (current.revision !== d.expectedRevision) return json({ conflict: true, ...current }, 409);
   const revision = current.revision + 1, now = new Date().toISOString();
+  if (identity && req.method === "PUT" && !identitySnapshotWriteAllowed(identity.role,current.snapshot,d.snapshot)) return json({error:"Votre rôle ne permet pas de modifier ces données. Seules les opérations autorisées par votre profil sont acceptées."},403);
   const payload = JSON.stringify(d.snapshot);
   const write = current.revision === 0
     ? await env.DB.prepare("INSERT OR IGNORE INTO cloud_snapshots(access_id,product_id,resource,revision,payload,updated_at) SELECT ?,?,?,?,?,? WHERE (SELECT COALESCE(SUM(length(CAST(payload AS BLOB))),0) FROM cloud_snapshots WHERE access_id=? AND product_id=?) + length(CAST(? AS BLOB)) <= ?").bind(claims.access,claims.product,resource,revision,payload,now,claims.access,claims.product,payload,rights.maxBytes).run()
@@ -177,6 +228,7 @@ async function cloudSnapshot(req, env, url) {
     return json({error:"Quota de stockage Cloud atteint."},413);
   }
   if (!(write.meta?.changes > 0)) return json({ conflict: true, ...(await read()) }, 409);
+  if (identity) await identityAudit(env,identity.tenantId,identity.userId,"store.snapshot.write","store",identity.storeId,identity.storeId,{revision,role:identity.role});
   return json({ ok: true, resource, revision, updatedAt: now });
 }
 async function auth(req, env) {

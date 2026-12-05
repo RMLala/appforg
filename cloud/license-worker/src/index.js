@@ -452,9 +452,19 @@ async function identityRoute(req,env,url,path){
  if(path==="/v1/identity/login"&&req.method==="POST"){
   const productId=String(d.productId||"").trim().toUpperCase(),tenantId=String(d.tenantId||"").trim(),username=identityUsername(d.username);
   if(!validId(productId)||tenantId.length<20||username.length<3||typeof d.password!=="string"||d.password.length>128)return json({error:"Identifiants invalides."},400);
+  const usernameHash=await digest(tenantId+":"+username.toLocaleLowerCase("und")),bucket=Math.floor(Date.now()/900000);
+  const attempts=await env.DB.prepare("SELECT failures FROM identity_login_attempts WHERE tenant_id=? AND username_hash=? AND bucket=?").bind(tenantId,usernameHash,bucket).first();
+  if(Number(attempts?.failures||0)>=5)return json({error:"Trop de tentatives. Réessayez dans 15 minutes."},429);
   const r=await env.DB.prepare("SELECT u.user_id AS userId,u.tenant_id AS tenantId,u.username,u.display_name AS displayName,u.password_hash AS passwordHash,u.password_salt AS passwordSalt,u.status AS userStatus,m.role,m.membership_id AS membershipId,m.status AS membershipStatus,t.product_id AS productId,t.display_name AS tenantName,t.multi_user_enabled AS multiUserEnabled,t.multi_store_enabled AS multiStoreEnabled,t.status AS tenantStatus FROM identity_users u JOIN identity_memberships m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id JOIN identity_tenants t ON t.tenant_id=u.tenant_id WHERE u.tenant_id=? AND t.product_id=? AND u.username_normalized=? LIMIT 1").bind(tenantId,productId,username.toLocaleLowerCase("und")).first();
-  if(!r||r.userStatus!=="active"||r.membershipStatus!=="active"||r.tenantStatus!=="active")return json({error:"Identifiant ou mot de passe incorrect."},401);
-  const actual=await identityPassword(d.password,from64u(r.passwordSalt));if(!safeEqual(actual,r.passwordHash))return json({error:"Identifiant ou mot de passe incorrect."},401);
+  let passwordOk=false;
+  if(r&&r.userStatus==="active"&&r.membershipStatus==="active"&&r.tenantStatus==="active"){
+   const actual=await identityPassword(d.password,from64u(r.passwordSalt));passwordOk=safeEqual(actual,r.passwordHash);
+  }
+  if(!passwordOk){
+   const attempt=await env.DB.prepare("INSERT INTO identity_login_attempts(tenant_id,username_hash,bucket,failures) VALUES(?,?,?,1) ON CONFLICT(tenant_id,username_hash,bucket) DO UPDATE SET failures=failures+1 RETURNING failures").bind(tenantId,usernameHash,bucket).first();
+   return json({error:Number(attempt?.failures||0)>=5?"Trop de tentatives. Réessayez dans 15 minutes.":"Identifiant ou mot de passe incorrect."},Number(attempt?.failures||0)>=5?429:401);
+  }
+  await env.DB.prepare("DELETE FROM identity_login_attempts WHERE tenant_id=? AND username_hash=?").bind(tenantId,usernameHash).run();
   const s=await identityCreateSession(env,tenantId,r.userId,typeof d.deviceHash==="string"?d.deviceHash.slice(0,128):null),now=new Date().toISOString();
   await env.DB.prepare("UPDATE identity_users SET last_login_at=?,updated_at=? WHERE tenant_id=? AND user_id=?").bind(now,now,tenantId,r.userId).run();
   await identityAudit(env,tenantId,r.userId,"user.login","user",r.userId);

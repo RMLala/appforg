@@ -39,7 +39,9 @@ test('Identity bootstrap, owner login, store/user management and audit are tenan
   assert.equal(login.status,200);assert.equal(login.body.user.role,'salesperson');assert.equal(login.body.stores.length,1);
   assert.equal((await s.call('/v1/identity/users','GET',undefined,login.body.sessionToken)).status,403);
   assert.equal((await s.call('/v1/identity/stores','POST',{name:'Unauthorized store',code:'UNAUTH'},login.body.sessionToken)).status,403);
-  const badLogin={productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username:'vendeur.01',password:'wrong-password'};\n  for(let i=0;i<4;i++)assert.equal((await s.call('/v1/identity/login','POST',badLogin)).status,401);\n  assert.equal((await s.call('/v1/identity/login','POST',badLogin)).status,429);
+  const badLogin={productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username:'vendeur.01',password:'wrong-password'};
+  for(let i=0;i<4;i++)assert.equal((await s.call('/v1/identity/login','POST',badLogin)).status,401);
+  assert.equal((await s.call('/v1/identity/login','POST',badLogin)).status,429);
   const audit=await s.call('/v1/identity/audit','GET',undefined,boot.body.sessionToken);assert.equal(audit.status,200);assert.ok(audit.body.items.some(x=>x.action==='user.create'));assert.ok(audit.body.items.some(x=>x.action==='store.create'));
   assert.equal((await s.call('/v1/identity/logout','POST',{},login.body.sessionToken)).status,200);
   assert.equal((await s.call('/v1/identity/me','GET',undefined,login.body.sessionToken)).status,401);

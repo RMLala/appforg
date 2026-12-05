@@ -107,3 +107,16 @@ test('Multi-store can be enabled without multi-user accounts',async()=>{
   assert.equal((await s.call('/v1/cloud/snapshot?resource=store_'+store.body.store.storeId,'GET',undefined,cloud.body.token)).status,200);
  }finally{s.close()}
 });
+
+
+test('Revoked or expired paid license invalidates identity sessions',async()=>{
+ const s=await fixture();
+ try{
+  const boot=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'Revocation QA',username:'owner.rev',displayName:'Owner Rev',password:'RevocationLong!2026',multiUserEnabled:true,multiStoreEnabled:false});
+  assert.equal(boot.status,201);
+  s.sql.prepare("UPDATE licenses SET status='revoked' WHERE id=?").run(s.lic.id);
+  assert.equal((await s.call('/v1/identity/me','GET',undefined,boot.body.sessionToken)).status,401);
+  assert.equal((await s.call('/v1/identity/status','POST',s.proof)).status,403);
+  assert.equal((await s.call('/v1/identity/login','POST',{productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username:'owner.rev',password:'RevocationLong!2026'})).status,401);
+ }finally{s.close()}
+});

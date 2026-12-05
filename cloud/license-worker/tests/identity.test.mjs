@@ -120,3 +120,29 @@ test('Revoked or expired paid license invalidates identity sessions',async()=>{
   assert.equal((await s.call('/v1/identity/login','POST',{productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username:'owner.rev',password:'RevocationLong!2026'})).status,401);
  }finally{s.close()}
 });
+
+
+test('Cashier, stock manager and manager writes follow their role boundaries',async()=>{
+ const s=await fixture();
+ try{
+  await s.admin('/admin/licenses/'+s.lic.id+'/cloud','PATCH',{enabled:true,maxBytes:1048576,requestsDay:100});
+  const boot=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'Role Matrix QA',username:'owner.roles',displayName:'Owner Roles',password:'RoleMatrixLong!2026',multiUserEnabled:true,multiStoreEnabled:false});
+  const storeId=boot.body.store.storeId;
+  const create=async(username,role)=>s.call('/v1/identity/users','POST',{username,displayName:username,password:'RoleMatrixLong!2026',role,storeIds:[storeId]},boot.body.sessionToken);
+  const cashier=await create('cashier.qa','cashier'),stock=await create('stock.qa','stock_manager'),manager=await create('manager.qa','manager');
+  assert.equal(cashier.status,201);assert.equal(stock.status,201);assert.equal(manager.status,201);
+  const login=async(username)=>s.call('/v1/identity/login','POST',{productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username,password:'RoleMatrixLong!2026'});
+  const cashLogin=await login('cashier.qa'),stockLogin=await login('stock.qa'),managerLogin=await login('manager.qa');
+  const token=async(sessionToken)=>(await s.call('/v1/cloud/token','POST',{...s.proof,identitySessionToken:sessionToken})).body.token;
+  const cashToken=await token(cashLogin.body.sessionToken),stockToken=await token(stockLogin.body.sessionToken),managerToken=await token(managerLogin.body.sessionToken);
+  const resource='/v1/cloud/snapshot?resource=store_'+storeId;
+  const base={cashOpening:0,products:[{id:'p1',qty:10,name:'Item'}],transactions:[],contacts:[],settings:{}};
+  assert.equal((await s.call(resource,'PUT',{expectedRevision:0,snapshot:base},(await token(boot.body.sessionToken)))).status,200);
+  const cashSnapshot={...base,transactions:[{id:'cash-1',type:'cashin',amount:500}]};
+  assert.equal((await s.call(resource,'PUT',{expectedRevision:1,snapshot:cashSnapshot},cashToken)).status,200);
+  const stockSnapshot={...cashSnapshot,products:[{...base.products[0],qty:15}],transactions:[...cashSnapshot.transactions,{id:'purchase-1',type:'purchase',amount:1000}]};
+  assert.equal((await s.call(resource,'PUT',{expectedRevision:2,snapshot:stockSnapshot},stockToken)).status,200);
+  const managerSnapshot={...stockSnapshot,settings:{company:'Manager edit'}};
+  assert.equal((await s.call(resource,'PUT',{expectedRevision:3,snapshot:managerSnapshot},managerToken)).status,200);
+ }finally{s.close()}
+});

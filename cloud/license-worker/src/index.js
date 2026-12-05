@@ -148,7 +148,9 @@ function identitySnapshotWriteAllowed(role,before,after){
  const added=newTx.slice(oldTx.length);
  const oldProducts=new Map((before?.products||[]).map(x=>[String(x.id),x])),newProducts=new Map((after?.products||[]).map(x=>[String(x.id),x]));
  if(role==="salesperson"||role==="cashier"){
-  if(!same(before?.contacts,after?.contacts)||!same(before?.settings,after?.settings)||Number(before?.cashOpening||0)!==Number(after?.cashOpening||0))return false;
+  const oldContacts=Array.isArray(before?.contacts)?before.contacts:[],newContacts=Array.isArray(after?.contacts)?after.contacts:[];
+  if(newContacts.length<oldContacts.length||oldContacts.some((x,i)=>!same(x,newContacts[i]))||newContacts.slice(oldContacts.length).some(x=>x?.role!=="client"))return false;
+  if(!same(before?.settings,after?.settings)||Number(before?.cashOpening||0)!==Number(after?.cashOpening||0))return false;
   if(added.some(t=>t?.type!=="sale"&&(role!=="cashier"||!["cashin","cashout"].includes(t?.type))))return false;
   for(const [id,p] of oldProducts){const n=newProducts.get(id);if(!n)return false;const oldQty=Number(p.qty)||0,newQty=Number(n.qty)||0;const a={...p},b={...n};delete a.qty;delete b.qty;if(!same(a,b)||newQty>oldQty)return false;}
   if(newProducts.size!==oldProducts.size)return false;

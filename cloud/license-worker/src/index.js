@@ -69,7 +69,7 @@ async function cloudToken(req, env) {
   await env.DB.prepare("UPDATE activations SET last_seen=? WHERE license_id=? AND installation_hash=?").bind(new Date().toISOString(), claims.license, install).run();
   const tenant = await env.DB.prepare("SELECT tenant_id AS tenantId,multi_user_enabled AS multiUserEnabled FROM identity_tenants WHERE product_id=? AND license_id=? AND status='active'").bind(productId,claims.license).first();
   let identityClaims = {};
-  if (tenant?.multiUserEnabled === 1) {
+  if (tenant?.multiUserEnabled === 1 || tenant?.multiStoreEnabled === 1) {
     const identityToken = String(data.identitySessionToken || "").trim();
     if (identityToken.length < 32 || identityToken.length > 256) return json({ error: "Connectez-vous avec votre compte utilisateur avant la synchronisation Cloud." }, 401);
     const ctx = await identitySession(new Request(req.url,{headers:{Authorization:`Bearer ${identityToken}`}}),env);
@@ -165,7 +165,7 @@ function identitySnapshotWriteAllowed(role,before,after){
 }
 async function identityCloudAccess(env,claims,resource,write=false){
  const tenant=await env.DB.prepare("SELECT tenant_id AS tenantId,multi_user_enabled AS multiUserEnabled FROM identity_tenants WHERE product_id=? AND license_id=? AND status='active'").bind(claims.product,claims.access).first();
- if(!tenant||tenant.multiUserEnabled!==1)return claims.identityTenant?{error:"Jeton utilisateur inattendu."}:null;
+ if(!tenant||(tenant.multiUserEnabled!==1&&tenant.multiStoreEnabled!==1))return claims.identityTenant?{error:"Jeton utilisateur inattendu."}:null;
  if(!claims.identityTenant||!claims.identityUser||!claims.identityMembership||!claims.identitySessionHash||claims.identityTenant!==tenant.tenantId)return{error:"Une session utilisateur est obligatoire."};
  const now=new Date().toISOString();
  const session=await env.DB.prepare("SELECT s.session_id AS sessionId,s.user_id AS userId,m.role,m.status AS membershipStatus,u.status AS userStatus,t.status AS tenantStatus FROM identity_sessions s JOIN identity_users u ON u.tenant_id=s.tenant_id AND u.user_id=s.user_id JOIN identity_memberships m ON m.tenant_id=s.tenant_id AND m.user_id=s.user_id JOIN identity_tenants t ON t.tenant_id=s.tenant_id WHERE s.token_hash=? AND s.tenant_id=? AND s.user_id=? AND s.revoked_at IS NULL AND s.expires_at>?").bind(claims.identitySessionHash,claims.identityTenant,claims.identityUser,now).first();

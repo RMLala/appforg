@@ -470,7 +470,7 @@ async function identityRoute(req,env,url,path){
   const s=await identityCreateSession(env,tenantId,r.userId,typeof d.deviceHash==="string"?d.deviceHash.slice(0,128):null),now=new Date().toISOString();
   await env.DB.prepare("UPDATE identity_users SET last_login_at=?,updated_at=? WHERE tenant_id=? AND user_id=?").bind(now,now,tenantId,r.userId).run();
   await identityAudit(env,tenantId,r.userId,"user.login","user",r.userId);
-  const stores=await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? AND s.status='active' ORDER BY s.name").bind(tenantId,r.membershipId).all();
+  const stores=["owner","administrator"].includes(r.role)?await env.DB.prepare("SELECT store_id AS storeId,store_code AS code,name FROM identity_stores WHERE tenant_id=? AND status='active' ORDER BY name").bind(tenantId).all():await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? AND s.status='active' ORDER BY s.name").bind(tenantId,r.membershipId).all();
   return json({ok:true,tenant:{tenantId,displayName:r.tenantName,multiUserEnabled:!!r.multiUserEnabled,multiStoreEnabled:!!r.multiStoreEnabled},user:{userId:r.userId,username:r.username,displayName:r.displayName,role:r.role},stores:stores.results||[],sessionToken:s.token,expiresAt:s.expiresAt});
  }
  if(path==="/v1/identity/logout"&&req.method==="POST"){
@@ -479,7 +479,7 @@ async function identityRoute(req,env,url,path){
  }
  const c=await identitySession(req,env);if(!c)return json({error:"Session utilisateur requise ou expirée."},401);
  if(path==="/v1/identity/me"&&req.method==="GET"){
-  const stores=await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? AND s.status='active' ORDER BY s.name").bind(c.tenantId,c.membershipId).all();
+  const stores=identityCanManage(c)?await env.DB.prepare("SELECT store_id AS storeId,store_code AS code,name FROM identity_stores WHERE tenant_id=? AND status='active' ORDER BY name").bind(c.tenantId).all():await env.DB.prepare("SELECT s.store_id AS storeId,s.store_code AS code,s.name FROM identity_stores s JOIN identity_membership_stores ms ON ms.tenant_id=s.tenant_id AND ms.store_id=s.store_id WHERE ms.tenant_id=? AND ms.membership_id=? AND s.status='active' ORDER BY s.name").bind(c.tenantId,c.membershipId).all();
   return json({tenant:{tenantId:c.tenantId,displayName:c.tenantDisplayName,multiUserEnabled:!!c.multiUserEnabled,multiStoreEnabled:!!c.multiStoreEnabled},user:{userId:c.userId,username:c.username,displayName:c.displayName,role:c.role},stores:stores.results||[],expiresAt:c.expiresAt});
  }
  if(path==="/v1/identity/users"&&req.method==="GET"){

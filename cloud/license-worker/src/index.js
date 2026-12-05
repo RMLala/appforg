@@ -535,6 +535,21 @@ async function identityRoute(req,env,url,path){
   await env.DB.batch(ids.map(id=>env.DB.prepare("INSERT INTO identity_membership_stores(tenant_id,membership_id,store_id,created_at) VALUES(?,?,?,?)").bind(c.tenantId,t.membershipId,id,now)));
   await identityAudit(env,c.tenantId,c.userId,"user.stores.assign","user",ar[1],null,{storeIds:ids});return json({ok:true,storeIds:ids});
  }
+ if(path==="/v1/identity/overview"&&req.method==="GET"){
+  if(!identityCanManage(c))return json({error:"Vue consolidée réservée au propriétaire et à l’administrateur."},403);
+  const stores=await env.DB.prepare("SELECT store_id AS storeId,store_code AS code,name FROM identity_stores WHERE tenant_id=? AND status='active' ORDER BY name").bind(c.tenantId).all();
+  const items=[];
+  for(const store of stores.results||[]){
+   const row=await env.DB.prepare("SELECT payload,updated_at AS updatedAt FROM cloud_snapshots WHERE access_id=? AND product_id=? AND resource=?").bind(c.licenseId,c.productId,"store_"+store.storeId).first();
+   let snapshot={};try{snapshot=row?.payload?JSON.parse(row.payload):{}}catch{snapshot={}}
+   const products=Array.isArray(snapshot.products)?snapshot.products:[],transactions=Array.isArray(snapshot.transactions)?snapshot.transactions:[];
+   const sales=transactions.filter(x=>x?.type==="sale"),salesTotal=sales.reduce((a,x)=>a+Number(x.total??x.amount??0),0);
+   const collected=sales.reduce((a,x)=>a+Number(x.paid??x.amount??0),0);
+   items.push({...store,productCount:products.length,stockUnits:products.reduce((a,x)=>a+Math.max(0,Number(x.qty)||0),0),stockValue:products.reduce((a,x)=>a+Math.max(0,Number(x.qty)||0)*Math.max(0,Number(x.cost)||0),0),salesCount:sales.length,salesTotal,collected,receivables:Math.max(0,salesTotal-collected),transactionCount:transactions.length,updatedAt:row?.updatedAt||null});
+  }
+  const totals=items.reduce((a,x)=>({storeCount:a.storeCount+1,productCount:a.productCount+x.productCount,stockUnits:a.stockUnits+x.stockUnits,stockValue:a.stockValue+x.stockValue,salesCount:a.salesCount+x.salesCount,salesTotal:a.salesTotal+x.salesTotal,collected:a.collected+x.collected,receivables:a.receivables+x.receivables,transactionCount:a.transactionCount+x.transactionCount}),{storeCount:0,productCount:0,stockUnits:0,stockValue:0,salesCount:0,salesTotal:0,collected:0,receivables:0,transactionCount:0});
+  return json({items,totals,checkedAt:new Date().toISOString()});
+ }
  if(path==="/v1/identity/audit"&&req.method==="GET"){
   if(!identityCanManage(c))return json({error:"Droit administrateur requis."},403);
   const limit=Math.max(1,Math.min(200,Number(url.searchParams.get("limit"))||100));

@@ -56,3 +56,34 @@ test('Identity endpoints reject trial proof, weak passwords and unauthenticated 
   assert.equal((await s.call('/v1/identity/users','GET')).status,401);
  }finally{s.close()}
 });
+
+
+test('Multi-user Cloud requires an active identity session, store assignment and role-allowed writes',async()=>{
+ const s=await fixture();
+ try{
+  await s.admin('/admin/licenses/'+s.lic.id+'/cloud','PATCH',{enabled:true,maxBytes:1048576,requestsDay:100});
+  const boot=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'Boutique Cloud QA',username:'owner.cloud',displayName:'Owner Cloud',password:'OwnerLongPass!2026',multiUserEnabled:true,multiStoreEnabled:true});
+  assert.equal(boot.status,201);
+  const created=await s.call('/v1/identity/users','POST',{username:'seller.cloud',displayName:'Seller Cloud',password:'SellerLongPass!2026',role:'salesperson',storeIds:[boot.body.store.storeId]},boot.body.sessionToken);
+  assert.equal(created.status,201);
+  const login=await s.call('/v1/identity/login','POST',{productId:'MADACOMMERCE',tenantId:boot.body.tenant.tenantId,username:'seller.cloud',password:'SellerLongPass!2026'});
+  assert.equal(login.status,200);
+  const missing=await s.call('/v1/cloud/token','POST',{...s.proof});assert.equal(missing.status,401);
+  const issue=async(sessionToken)=>s.call('/v1/cloud/token','POST',{...s.proof,identitySessionToken:sessionToken});
+  const sellerCloud=await issue(login.body.sessionToken);assert.equal(sellerCloud.status,200);
+  const ownerCloud=await issue(boot.body.sessionToken);assert.equal(ownerCloud.status,200);
+  const resource='/v1/cloud/snapshot?resource=store_'+boot.body.store.storeId;
+  const initial={cashOpening:0,products:[{id:'p1',qty:10,name:'Item QA'}],transactions:[],contacts:[],settings:{}};
+  assert.equal((await s.call(resource,'PUT',{expectedRevision:0,snapshot:initial},ownerCloud.body.token)).status,200);
+  const allowed={...initial,products:[{...initial.products[0],qty:9}],transactions:[{id:'sale-1',type:'sale',amount:1000}]};
+  assert.equal((await s.call(resource,'PUT',{expectedRevision:1,snapshot:allowed},sellerCloud.body.token)).status,200);
+  const forbidden={...allowed,settings:{company:'forbidden edit'}};
+  assert.equal((await s.call(resource,'PUT',{expectedRevision:2,snapshot:forbidden},sellerCloud.body.token)).status,403);
+  assert.equal((await s.call('/v1/cloud/snapshot?resource=default','GET',undefined,sellerCloud.body.token)).status,403);
+  const otherStore=await s.call('/v1/identity/stores','POST',{name:'Second shop',code:'SECOND'},boot.body.sessionToken);assert.equal(otherStore.status,201);
+  assert.equal((await s.call('/v1/cloud/snapshot?resource=store_'+otherStore.body.store.storeId,'GET',undefined,sellerCloud.body.token)).status,403);
+  assert.equal((await s.call('/v1/cloud/snapshot?resource=store_'+otherStore.body.store.storeId,'GET',undefined,ownerCloud.body.token)).status,200);
+  await s.call('/v1/identity/logout','POST',{},login.body.sessionToken);
+  assert.equal((await s.call(resource,'GET',undefined,sellerCloud.body.token)).status,403);
+ }finally{s.close()}
+});

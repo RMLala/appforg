@@ -43,6 +43,7 @@ test('Identity bootstrap, owner login, store/user management and audit are tenan
   for(let i=0;i<4;i++)assert.equal((await s.call('/v1/identity/login','POST',badLogin)).status,401);
   assert.equal((await s.call('/v1/identity/login','POST',badLogin)).status,429);
   const audit=await s.call('/v1/identity/audit','GET',undefined,boot.body.sessionToken);assert.equal(audit.status,200);assert.ok(audit.body.items.some(x=>x.action==='user.create'));assert.ok(audit.body.items.some(x=>x.action==='store.create'));
+  const overview=await s.call('/v1/identity/overview','GET',undefined,boot.body.sessionToken);assert.equal(overview.status,200);assert.equal(overview.body.totals.storeCount,2);
   assert.equal((await s.call('/v1/identity/logout','POST',{},login.body.sessionToken)).status,200);
   assert.equal((await s.call('/v1/identity/me','GET',undefined,login.body.sessionToken)).status,401);
   assert.equal((await s.call('/v1/identity/status','POST',{...s.proof,licenseToken:'forged'})).status,401);

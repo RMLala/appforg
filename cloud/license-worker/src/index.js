@@ -164,7 +164,7 @@ function identitySnapshotWriteAllowed(role,before,after){
  return false;
 }
 async function identityCloudAccess(env,claims,resource,write=false){
- const tenant=await env.DB.prepare("SELECT tenant_id AS tenantId,multi_user_enabled AS multiUserEnabled FROM identity_tenants WHERE product_id=? AND license_id=? AND status='active'").bind(claims.product,claims.access).first();
+ const tenant=await env.DB.prepare("SELECT tenant_id AS tenantId,multi_user_enabled AS multiUserEnabled,multi_store_enabled AS multiStoreEnabled FROM identity_tenants WHERE product_id=? AND license_id=? AND status='active'").bind(claims.product,claims.access).first();
  if(!tenant||(tenant.multiUserEnabled!==1&&tenant.multiStoreEnabled!==1))return claims.identityTenant?{error:"Jeton utilisateur inattendu."}:null;
  if(!claims.identityTenant||!claims.identityUser||!claims.identityMembership||!claims.identitySessionHash||claims.identityTenant!==tenant.tenantId)return{error:"Une session utilisateur est obligatoire."};
  const now=new Date().toISOString();

@@ -76,3 +76,28 @@ Chaque requête Cloud revérifie l’état de licence, la date et l’appareil d
 5. Exécuter les tests du bridge avec `npm run test:cloud`.
 
 Ne pas déployer les migrations à distance sans vérifier l’environnement D1 cible. Les tests de développement et le déploiement ne sont pas implicites dans `npm run build`.
+
+
+## Mada Commerce Premium identity (2.3.0)
+
+Migration sequence required for the multi-user and multi-store modes:
+- 0009_identity_multitenancy.sql — tenants, users, memberships, stores, sessions and audit log.
+- 0010_identity_login_throttle.sql — per-tenant username login throttling.
+
+The API routes are rooted at /v1/identity/:
+- POST /status verifies the paid license and reports whether the tenant is initialized.
+- POST /bootstrap creates the tenant, principal store and owner account once.
+- POST /login, GET /me, POST /logout manage individual user sessions.
+- GET/POST /users, PATCH /users/:id, PUT /users/:id/stores manage users, roles, status and store assignments.
+- GET/POST /stores manage stores.
+- GET /overview provides the owner/admin consolidated store KPIs.
+- GET /audit returns the tenant audit trail.
+
+Passwords are PBKDF2-HMAC-SHA256 derived with random salts. Session bearer values are random and only their hashes are stored in D1; sessions expire after 12 hours and can be revoked. Failed logins are throttled. Cloud snapshots require a valid identity session and a store-specific resource when multi-user or multi-store mode is enabled. The Worker checks store assignment on every snapshot access and applies role-specific snapshot write restrictions. R2 file routes remain blocked for multi-user/multi-store tenants until file objects are store-scoped.
+
+Before production:
+1. Back up the target D1 database.
+2. Apply migrations 0009 and 0010 to the intended production database.
+3. Deploy this Worker source with the existing secrets; do not add secrets to the repository or client.
+4. Verify bootstrap, login, lockout, store isolation, role writes, session revocation, legacy default snapshot migration and owner overview using synthetic test data.
+5. Keep multi-user/multi-store options disabled until the deployed Worker passes these checks.

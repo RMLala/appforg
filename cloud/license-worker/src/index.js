@@ -131,6 +131,8 @@ async function cloudFilesRoute(req, env, url) {
       .bind(claims.access,claims.install).first();
     if (!activation) return json({ error: 'Appareil non autorisé.' }, 403);
   } else return json({ error: 'Portée Cloud invalide.' }, 403);
+  const tenant = claims.scope==='license' ? await env.DB.prepare("SELECT multi_user_enabled FROM identity_tenants WHERE product_id=? AND license_id=? AND status='active'").bind(claims.product,claims.access).first() : null;
+  if (tenant?.multi_user_enabled===1) return json({error:'Les fichiers R2 multi-utilisateurs restent désactivés jusqu’à leur isolation par boutique.'},403);
   const rights = await cloudRights(env,claims.product,claims.access,claims.scope);
   if (!rights.enabled) return json({ error: 'Accès Cloud désactivé.' }, 403);
   if (!await consumeCloudRequest(env,claims.product,claims.access,rights.requestsDay)) return json({ error: 'Quota journalier Cloud atteint.' }, 429);

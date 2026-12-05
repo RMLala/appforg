@@ -27,8 +27,10 @@ test('Identity bootstrap, owner login, store/user management and audit are tenan
  const s=await fixture();
  try{
   const status=await s.call('/v1/identity/status','POST',s.proof);assert.equal(status.status,200);assert.equal(status.body.configured,false);
+  s.sql.prepare("INSERT INTO cloud_snapshots(access_id,product_id,resource,revision,payload,updated_at) VALUES(?,?, 'default',7,?,?)").run(s.lic.id,'MADACOMMERCE',JSON.stringify({products:[{id:'legacy-p',qty:4}],transactions:[]}),new Date().toISOString());
   const boot=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'Boutique QA',username:'owner.qa',displayName:'Owner QA',password:'LongPassphrase!2026',multiUserEnabled:true,multiStoreEnabled:true});
   assert.equal(boot.status,201);assert.equal(boot.body.user.role,'owner');assert.ok(boot.body.sessionToken);
+  const migrated=s.sql.prepare("SELECT revision,payload FROM cloud_snapshots WHERE access_id=? AND product_id=? AND resource=?").get(s.lic.id,'MADACOMMERCE','store_'+boot.body.store.storeId);assert.equal(migrated.revision,7);assert.equal(JSON.parse(migrated.payload).products[0].id,'legacy-p');
   const second=await s.call('/v1/identity/bootstrap','POST',{...s.proof,tenantName:'Other tenant',username:'other',displayName:'Other',password:'LongPassphrase!2026'});
   assert.equal(second.status,409);
   const me=await s.call('/v1/identity/me','GET',undefined,boot.body.sessionToken);assert.equal(me.status,200);assert.equal(me.body.tenant.displayName,'Boutique QA');assert.equal(me.body.user.role,'owner');assert.equal(me.body.stores.length,1);

@@ -59,6 +59,9 @@ async function cloudToken(req, env) {
   if (claims.kind === "trial") {
     const trial = await env.DB.prepare("SELECT expires_at FROM trials WHERE product_id=? AND installation_hash=?").bind(productId, install).first();
     if (!trial || Date.parse(trial.expires_at) <= Date.now()) return json({ error: "La période d’essai est terminée : l’accès Cloud est suspendu." }, 403);
+    const rights = await cloudRights(env, productId, `trial:${install}`, "trial");
+    if (!rights.enabled) return json({ error: "Accès Cloud d’essai désactivé ou expiré." }, 403);
+    if (!await consumeCloudRequest(env, productId, `trial:${install}`, rights.requestsDay)) return json({ error: "Quota journalier Cloud atteint." }, 429);
     return json({ ok: true, ...(await issueCloudToken(env, productId, `trial:${install}`, install, "trial")), offline: false });
   }
   if (typeof claims.license !== "string") return json({ error: "Cette preuve ne contient pas de licence active." }, 403);

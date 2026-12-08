@@ -143,18 +143,27 @@ function validPasskeepCloudSnapshot(productId, snapshot) {
       (snapshot.vault.wrap === null || typeof snapshot.vault.wrap === "string") &&
       typeof snapshot.vault.authScheme === "string") return true;
   if (snapshot?.schema !== 2 || snapshot?.appId !== "passkeep" ||
-      !exactSnapshotKeys(snapshot, ["schema", "appId", "crypto", "vault"]) ||
+      !exactSnapshotKeys(snapshot, ["schema", "appId", "crypto", "vault", "recoveryEnvelope"]) ||
       !exactSnapshotKeys(snapshot.crypto, ["cipher", "version"]) ||
       snapshot.crypto.cipher !== "AES-256-GCM" || snapshot.crypto.version !== 2 ||
       !exactSnapshotKeys(snapshot.vault, ["version", "cipher", "iv", "ciphertext"]) ||
       snapshot.vault.version !== 2 || snapshot.vault.cipher !== "AES-256-GCM" ||
       typeof snapshot.vault.iv !== "string" || typeof snapshot.vault.ciphertext !== "string" ||
       !/^[A-Za-z0-9+/_-]+={0,2}$/.test(snapshot.vault.iv) ||
-      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(snapshot.vault.ciphertext)) return false;
+      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(snapshot.vault.ciphertext) ||
+      !exactSnapshotKeys(snapshot.recoveryEnvelope, ["version", "cipher", "purpose", "iv", "ciphertext"]) ||
+      snapshot.recoveryEnvelope.version !== 2 || snapshot.recoveryEnvelope.cipher !== "AES-256-GCM" ||
+      snapshot.recoveryEnvelope.purpose !== "recovery" ||
+      typeof snapshot.recoveryEnvelope.iv !== "string" || typeof snapshot.recoveryEnvelope.ciphertext !== "string" ||
+      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(snapshot.recoveryEnvelope.iv) ||
+      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(snapshot.recoveryEnvelope.ciphertext)) return false;
   try {
     const iv = from64u(snapshot.vault.iv);
     const ciphertext = from64u(snapshot.vault.ciphertext);
-    return iv.byteLength === 12 && ciphertext.byteLength >= 16 && ciphertext.byteLength <= 440000;
+    const recoveryIv = from64u(snapshot.recoveryEnvelope.iv);
+    const recoveryCiphertext = from64u(snapshot.recoveryEnvelope.ciphertext);
+    return iv.byteLength === 12 && ciphertext.byteLength >= 16 && ciphertext.byteLength <= 440000 &&
+      recoveryIv.byteLength === 12 && recoveryCiphertext.byteLength >= 16 && recoveryCiphertext.byteLength <= 256;
   } catch { return false; }
 }
 async function cloudSnapshot(req, env, url) {

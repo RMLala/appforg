@@ -127,6 +127,36 @@ async function cloudFilesRoute(req, env, url) {
   if (!await consumeCloudRequest(env,claims.product,claims.access,rights.requestsDay)) return json({ error: 'Quota journalier Cloud atteint.' }, 429);
   return r2Files(req,env,url,claims);
 }
+function exactSnapshotKeys(value, keys) {
+  return !!value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+}
+function validPasskeepCloudSnapshot(productId, snapshot) {
+  if (productId !== "PASSKEEP") return true;
+  // Keep the v1 schema during the explicit migration window; it remains legacy-risky.
+  if (snapshot?.schema === 1 && snapshot?.appId === "passkeep-v1" &&
+      exactSnapshotKeys(snapshot, ["schema", "appId", "vault"]) &&
+      exactSnapshotKeys(snapshot.vault, ["salt", "store", "recovery", "wrap", "authScheme"]) &&
+      typeof snapshot.vault.store === "string" &&
+      (snapshot.vault.salt === null || typeof snapshot.vault.salt === "string") &&
+      (snapshot.vault.recovery === null || typeof snapshot.vault.recovery === "string") &&
+      (snapshot.vault.wrap === null || typeof snapshot.vault.wrap === "string") &&
+      typeof snapshot.vault.authScheme === "string") return true;
+  if (snapshot?.schema !== 2 || snapshot?.appId !== "passkeep" ||
+      !exactSnapshotKeys(snapshot, ["schema", "appId", "crypto", "vault"]) ||
+      !exactSnapshotKeys(snapshot.crypto, ["cipher", "version"]) ||
+      snapshot.crypto.cipher !== "AES-256-GCM" || snapshot.crypto.version !== 2 ||
+      !exactSnapshotKeys(snapshot.vault, ["version", "cipher", "iv", "ciphertext"]) ||
+      snapshot.vault.version !== 2 || snapshot.vault.cipher !== "AES-256-GCM" ||
+      typeof snapshot.vault.iv !== "string" || typeof snapshot.vault.ciphertext !== "string" ||
+      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(snapshot.vault.iv) ||
+      !/^[A-Za-z0-9+/_-]+={0,2}$/.test(snapshot.vault.ciphertext)) return false;
+  try {
+    const iv = from64u(snapshot.vault.iv);
+    const ciphertext = from64u(snapshot.vault.ciphertext);
+    return iv.byteLength === 12 && ciphertext.byteLength >= 16 && ciphertext.byteLength <= 440000;
+  } catch { return false; }
+}
 async function cloudSnapshot(req, env, url) {
   let claims; try { claims = await verifySignedToken(env, req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "")); } catch { return json({ error: "Jeton Cloud invalide ou expiré." }, 401); }
   if (claims.kind !== "cloud" || !validId(claims.product) || typeof claims.access !== "string" || typeof claims.install !== "string") return json({ error: "Jeton Cloud invalide." }, 403);
@@ -165,6 +195,7 @@ async function cloudSnapshot(req, env, url) {
   const raw = new TextDecoder().decode(all);
   let d; try { d = JSON.parse(raw); } catch { return json({ error: "JSON invalide." }, 400); }
   if (!Number.isInteger(d.expectedRevision) || d.expectedRevision < 0 || !d.snapshot || typeof d.snapshot !== "object" || Array.isArray(d.snapshot)) return json({ error: "Révision et instantané valides requis." }, 400);
+  if (!validPasskeepCloudSnapshot(claims.product, d.snapshot)) return json({ error: "Schéma de snapshot Passkeep invalide ou présence de champs locaux interdits." }, 400);
   const current = await read();
   if (current.revision !== d.expectedRevision) return json({ conflict: true, ...current }, 409);
   const revision = current.revision + 1, now = new Date().toISOString();

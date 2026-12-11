@@ -75,7 +75,7 @@ jobs:
           ./gradlew --no-daemon assembleApi29Release
           mkdir -p ../release-output
           cp app/build/outputs/apk/api29/release/app-api29-release.apk ../release-output/AppForge-Studio-15.8.9-API29-Release.apk
-      - name: Verify signed APKs
+      - name: Verify signed API29 APK
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           test -s release-output/AppForge-Studio-15.8.9-API29-Release.apk

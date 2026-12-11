@@ -33,6 +33,9 @@ async function verifySignedToken(env, token) {
   return claims;
 }
 async function cloudRights(env, productId, accessId, scope) {
+  let productPolicy = null;
+  try { productPolicy = await env.DB.prepare("SELECT cloud_enabled FROM product_cloud_policies WHERE product_id=?").bind(productId).first(); } catch {}
+  if (productPolicy && productPolicy.cloud_enabled !== 1) return { enabled: false, maxBytes: 0, requestsDay: 0, expiresAt: null, reason: "product_cloud_disabled" };
   if(scope==='trial'){const trial=await env.DB.prepare("SELECT expires_at FROM trials WHERE product_id=? AND installation_hash=?").bind(productId,accessId.slice(6)).first();return {enabled:!!trial&&Date.parse(trial.expires_at)>Date.now(),maxBytes:5242880,requestsDay:1000,expiresAt:trial?.expires_at||null};}
   const row=await env.DB.prepare("SELECT cloud_enabled,cloud_quota_bytes,cloud_requests_day,expires_at,status,paid_confirmed FROM licenses WHERE id=? AND product_id=?").bind(accessId,productId).first();
   return {enabled:!!row&&row.cloud_enabled===1&&row.status==='active'&&!!row.paid_confirmed&&(!row.expires_at||Date.parse(row.expires_at)>Date.now()),maxBytes:row?.cloud_quota_bytes||0,requestsDay:row?.cloud_requests_day||0,expiresAt:row?.expires_at||null};

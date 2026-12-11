@@ -254,9 +254,15 @@ async function activate(req, env) {
   }
   if (license.expires_at && new Date(license.expires_at).getTime() < Date.now()) return json({ error: "Cette licence a expiré." }, 403);
   const installationHash = await digest(installationId);
+  let productDeviceCap = 10;
+  try {
+    const policy = await env.DB.prepare("SELECT max_devices FROM product_cloud_policies WHERE product_id=?").bind(productId).first();
+    if (policy && Number.isInteger(Number(policy.max_devices))) productDeviceCap = Math.max(1, Math.min(10, Number(policy.max_devices)));
+  } catch {}
+  const effectiveDeviceLimit = Math.min(Number(license.max_devices) || 1, productDeviceCap);
   const prior = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(license.id, installationHash).first();
   if (!prior) {
-    await env.DB.prepare("INSERT OR IGNORE INTO activations(license_id,installation_hash,activated_at,last_seen) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM activations WHERE license_id=?) < (SELECT max_devices FROM licenses WHERE id=?)").bind(license.id,installationHash,new Date().toISOString(),new Date().toISOString(),license.id,license.id).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO activations(license_id,installation_hash,activated_at,last_seen) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM activations WHERE license_id=?) < ?").bind(license.id,installationHash,new Date().toISOString(),new Date().toISOString(),license.id,effectiveDeviceLimit).run();
     const registered=await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(license.id,installationHash).first();
     if(!registered)return json({error:"Nombre maximal d’appareils atteint."},403);
   } else {

@@ -365,7 +365,7 @@ async function handle(req, env) {
   }
   if (!path.startsWith("/admin/")) return json({ error: "Route inconnue." }, 404);
   if (!(await auth(req, env))) return json({ error: "Accès administrateur refusé." }, 401);
-  const featureRoute = path.match(/^\\/admin\\/apps\\/([A-Z0-9_-]{3,40})\\/features$/);
+  const featureRoute = path.match(/^\/admin\/apps\/([A-Z0-9_-]{3,40})\/features$/);
   if (featureRoute && ["GET", "PUT"].includes(req.method)) {
     const productId = featureRoute[1];
     const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND product_id NOT IN (SELECT product_id FROM deleted_products)").bind(productId).first();

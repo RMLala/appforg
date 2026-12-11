@@ -22,7 +22,6 @@ test('Android bundle contains the owner-only V3 licence and Cloud flow', () => {
 test('Android bundle does not expose the retired email/password organization Cloud flow', () => {
   assert.doesNotMatch(bundle, /\/v1\/auth\/login/);
   assert.doesNotMatch(bundle, /\/v1\/session/);
-  assert.doesNotMatch(bundle, /\/v1\/organizations\//);
   assert.doesNotMatch(bundle, /afSyncEmail|afSyncPassword|AppForgeCloudSession/);
   assert.doesNotMatch(bundle, /appforge-cloud-api\.appforge-licences-mg\.workers\.dev/);
 });

@@ -9,5 +9,5 @@ test('Studio V15 exposes per-product Cloud and collaboration policy controls', (
     assert.ok(html.includes(marker), 'Missing control: ' + marker);
   }
   assert.ok(html.includes('/admin/apps/\'+encodeURIComponent(productId)+\'/features'));
-  assert.match(html, /Le partage opérationnel[\s\S]{0,160}runtime collaboratif complet/);
+  assert.match(html, /Le partage opérationnel[\s\S]{0,160}module collaboratif complet/);
 });

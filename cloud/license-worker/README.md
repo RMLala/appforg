@@ -76,3 +76,11 @@ Chaque requête Cloud revérifie l’état de licence, la date et l’appareil d
 5. Exécuter les tests du bridge avec `npm run test:cloud`.
 
 Ne pas déployer les migrations à distance sans vérifier l’environnement D1 cible. Les tests de développement et le déploiement ne sont pas implicites dans `npm run build`.
+
+## Politique Cloud et collaboration par produit
+
+La migration additive `0009_product_cloud_policies.sql` ajoute une politique indépendante par Product ID. Les valeurs par défaut préservent le comportement des applications existantes : Cloud autorisé (sous réserve du droit de la licence), collaboration désactivée, un utilisateur, espace partagé désactivé et plafond produit de 10 appareils.
+
+L'administration utilise `GET` et `PUT /admin/apps/:productId/features`, protégés par `ADMIN_API_TOKEN`. Le Worker valide les paramètres, applique le plafond produit d'appareils pendant l'activation et refuse le Cloud lorsque le produit le désactive.
+
+**Important :** `collaboration_enabled` et `max_users` constituent pour l'instant une politique de configuration. Les comptes utilisateurs, invitations, rôles côté serveur et la synchronisation partagée multi-utilisateur ne sont pas encore livrés. Ne pas activer commercialement la collaboration avant la livraison de ces routes et contrôles.

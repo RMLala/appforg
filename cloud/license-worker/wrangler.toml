@@ -16,7 +16,7 @@ bucket_name = "appforge-cloud-files"
 [vars]
 DAILY_API_LIMIT = "50000"
 BM_OWNER_PRODUCT_ID = "APPFORGE-STUDIO"
-TRIAL_HOURS = "72"
+TRIAL_HOURS = "168"
 # R2 bytes per trial, per paid licence, and per binary file.
 R2_TRIAL_MAX_BYTES = "20971520"
 R2_MAX_ACCESS_BYTES = "104857600"

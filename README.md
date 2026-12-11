@@ -1,6 +1,6 @@
 # AppForge Studio Android
 
-Application Android emballant AppForge Studio **15.8.8** dans Capacitor. Le générateur de cahier des charges est livré dans `PromptiPro.html`, application HTML autonome distincte. L'application reste offline-first.
+Application Android emballant AppForge Studio **15.8.9** dans Capacitor. Le générateur de cahier des charges est livré dans `PromptiPro.html`, application HTML autonome distincte. L'application reste offline-first.
 
 ## Licence et Cloud V3
 

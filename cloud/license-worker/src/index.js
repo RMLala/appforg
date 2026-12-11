@@ -365,6 +365,30 @@ async function handle(req, env) {
   }
   if (!path.startsWith("/admin/")) return json({ error: "Route inconnue." }, 404);
   if (!(await auth(req, env))) return json({ error: "Accès administrateur refusé." }, 401);
+  const featureRoute = path.match(/^\\/admin\\/apps\\/([A-Z0-9_-]{3,40})\\/features$/);
+  if (featureRoute && ["GET", "PUT"].includes(req.method)) {
+    const productId = featureRoute[1];
+    const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND product_id NOT IN (SELECT product_id FROM deleted_products)").bind(productId).first();
+    if (!product) return json({ error: "Application introuvable ou archivée." }, 404);
+    await env.DB.prepare("INSERT OR IGNORE INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,0,1,10,0,?, 'admin')").bind(productId,new Date().toISOString()).run();
+    if (req.method === "GET") {
+      const p = await env.DB.prepare("SELECT product_id AS productId,cloud_enabled AS cloudEnabled,collaboration_enabled AS collaborationEnabled,max_users AS maxUsers,max_devices AS maxDevices,workspace_enabled AS workspaceEnabled,updated_at AS updatedAt FROM product_cloud_policies WHERE product_id=?").bind(productId).first();
+      return json(p || {});
+    }
+    let d; try { d = await body(req); } catch { return json({ error: "JSON invalide." }, 400); }
+    const bool = v => v === true || v === 1;
+    const cloudEnabled = bool(d.cloudEnabled) ? 1 : 0;
+    const collaborationEnabled = bool(d.collaborationEnabled) ? 1 : 0;
+    const workspaceEnabled = bool(d.workspaceEnabled) ? 1 : 0;
+    const maxUsers = Number(d.maxUsers), maxDevices = Number(d.maxDevices);
+    if (!Number.isInteger(maxUsers) || maxUsers < 1 || maxUsers > 100) return json({ error: "Nombre d’utilisateurs invalide (1 à 100)." }, 400);
+    if (!Number.isInteger(maxDevices) || maxDevices < 1 || maxDevices > 10) return json({ error: "Nombre d’appareils invalide (1 à 10)." }, 400);
+    if (collaborationEnabled && (!cloudEnabled || !workspaceEnabled || maxUsers < 2)) return json({ error: "Le mode collaboratif exige le Cloud, un espace partagé et au moins 2 utilisateurs." }, 400);
+    const now = new Date().toISOString();
+    await env.DB.prepare("UPDATE product_cloud_policies SET cloud_enabled=?,collaboration_enabled=?,max_users=?,max_devices=?,workspace_enabled=?,updated_at=?,updated_by='admin' WHERE product_id=?").bind(cloudEnabled,collaborationEnabled,maxUsers,maxDevices,workspaceEnabled,now,productId).run();
+    const saved = await env.DB.prepare("SELECT product_id AS productId,cloud_enabled AS cloudEnabled,collaboration_enabled AS collaborationEnabled,max_users AS maxUsers,max_devices AS maxDevices,workspace_enabled AS workspaceEnabled,updated_at AS updatedAt FROM product_cloud_policies WHERE product_id=?").bind(productId).first();
+    return json({ ok: true, ...saved });
+  }
   if (path === "/admin/usage" && req.method === "GET") return json(await dailyUsage(env));
   if (path === "/admin/quotas" && req.method === "GET") return json(await adminQuotas(env));
   if (path === "/admin/trials" && req.method === "GET") {

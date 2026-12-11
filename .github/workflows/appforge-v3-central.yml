@@ -22,6 +22,7 @@ jobs:
           source = pathlib.Path("cloud/license-worker/src/index.js").read_text()
           assert "Math.min(168" in source, "Worker must cap trial duration at 168 hours"
           assert "hours * 3600000" in source, "Expiry must be calculated in hours"
+          assert "env.TRIAL_HOURS || 168" in source, "Worker fallback must also default to 168 hours"
           migrations = pathlib.Path("cloud/license-worker/migrations")
           for migration in migrations.glob("*.sql"):
               sql = migration.read_text().lower()

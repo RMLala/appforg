@@ -34,19 +34,22 @@ jobs:
         run: npm run test:ultimate
       - name: Test automatic license-based Cloud sync
         run: npm run test:cloud
-      - name: Build debug APK
+      - name: Package standalone HTML distribution
+        run: |
+          mkdir -p release-output
+          cd dist
+          zip -qr ../release-output/AppForge-Studio-15.8.9-HTML.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppForge-Studio-15.8.9-HTML
+          path: release-output/AppForge-Studio-15.8.9-HTML.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Build API29 Debug APK for CI validation
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew --no-daemon assembleApi23Debug
-          mkdir -p ../release-output
-          cp app/build/outputs/apk/api23/debug/app-api23-debug.apk ../release-output/AppForge-Studio-Ultimate-15.8.8-Debug-API23.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AppForge-Studio-Ultimate-15.8.8-Debug-API23
-          path: release-output/AppForge-Studio-Ultimate-15.8.8-Debug-API23.apk
-          if-no-files-found: error
-          retention-days: 30
+          ./gradlew --no-daemon assembleApi29Debug
       - name: Check release signing secrets
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
@@ -60,7 +63,7 @@ jobs:
           test -n "$KEYSTORE_PASSWORD" || (echo "Secret KEYSTORE_PASSWORD absent"; exit 1)
           test -n "$KEY_PASSWORD" || (echo "Secret KEY_PASSWORD absent"; exit 1)
           echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/android/app/release-key.jks"
-      - name: Build signed API 23 and API 29 APKs
+      - name: Build signed API29 Release APK
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/release-key.jks
@@ -69,22 +72,19 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
-          ./gradlew --no-daemon assembleApi23Release assembleApi29Release
+          ./gradlew --no-daemon assembleApi29Release
           mkdir -p ../release-output
-          cp app/build/outputs/apk/api23/release/app-api23-release.apk ../release-output/AppForge-Studio-Ultimate-15.8.8-Release-API23.apk
-          cp app/build/outputs/apk/api29/release/app-api29-release.apk ../release-output/AppForge-Studio-Ultimate-15.8.8-Release-API29.apk
+          cp app/build/outputs/apk/api29/release/app-api29-release.apk ../release-output/AppForge-Studio-15.8.9-API29-Release.apk
       - name: Verify signed APKs
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
-          test -s release-output/AppForge-Studio-Ultimate-15.8.8-Release-API23.apk
-          test -s release-output/AppForge-Studio-Ultimate-15.8.8-Release-API29.apk
-          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs release-output/AppForge-Studio-Ultimate-15.8.8-Release-API23.apk
-          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs release-output/AppForge-Studio-Ultimate-15.8.8-Release-API29.apk
+          test -s release-output/AppForge-Studio-15.8.9-API29-Release.apk
+          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs release-output/AppForge-Studio-15.8.9-API29-Release.apk
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
-          name: AppForge-Studio-Ultimate-15.8.8-Signed-Release-API23-API29
-          path: release-output/AppForge-Studio-Ultimate-15.8.8-Release-API*.apk
+          name: AppForge-Studio-15.8.9-API29-Release
+          path: release-output/AppForge-Studio-15.8.9-API29-Release.apk
           if-no-files-found: error
           retention-days: 30
   launch-smoke:
@@ -99,7 +99,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: AppForge-Studio-Ultimate-15.8.8-Signed-Release-API23-API29
+          name: AppForge-Studio-15.8.9-API29-Release
           path: release-output
       - name: Enable Android emulator hardware acceleration
         run: |
@@ -116,7 +116,7 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: false
           script: |
-            adb install -r release-output/AppForge-Studio-Ultimate-15.8.8-Release-API29.apk
+            adb install -r release-output/AppForge-Studio-15.8.9-API29-Release.apk
             adb shell am force-stop mg.appforge.studio
             adb shell am start -n mg.appforge.studio/.MainActivity
             sleep 25
@@ -133,7 +133,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AppForge-Studio-Ultimate-15.8.8-Android-${{ matrix.api-level }}-launch-evidence
+          name: AppForge-Studio-15.8.9-Android-${{ matrix.api-level }}-launch-evidence
           path: |
             appforge-smoke.png
             appforge-crash.log

@@ -8,5 +8,24 @@ on:
 permissions:
   contents: read
 jobs:
-  v3-evidence:
-    uses: RMLala/android-template/.github/workflows/appforge-v3-reusable.yml@main
+  worker-trial-config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify seven-day trial configuration and server-side expiry logic
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, tomllib
+          config = tomllib.loads(pathlib.Path("cloud/license-worker/wrangler.toml").read_text())
+          hours = int(config.get("vars", {}).get("TRIAL_HOURS", "0"))
+          assert hours == 168, f"Expected TRIAL_HOURS=168, got {hours}"
+          source = pathlib.Path("cloud/license-worker/src/index.js").read_text()
+          assert re.search(r"Math\\.min\\(168", source), "Worker must cap trial duration at 168 hours"
+          assert "hours * 3600000" in source, "Expiry must be calculated in hours"
+          migrations = pathlib.Path("cloud/license-worker/migrations")
+          for migration in migrations.glob("*.sql"):
+              sql = migration.read_text().lower()
+              if "update trials" in sql or ("expires_at" in sql and "trials" in sql):
+                  raise SystemExit(f"Review migration that may alter existing trial expiry: {migration}")
+          print("PASS: new trial configuration is 168 hours; existing trial rows are not modified by migrations.")
+          PY

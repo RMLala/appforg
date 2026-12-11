@@ -26,5 +26,12 @@ jobs:
           for migration in migrations.glob("*.sql"):
               sql = migration.read_text().lower()
               assert "update trials" not in sql, f"Migration may rewrite existing trial rows: {migration}"
-          print("PASS: new trial configuration is 168 hours; migrations do not extend existing trial rows.")
+          studio = pathlib.Path("AppForge_Studio_V15_7_Questionnaire_Client.html").read_text()
+          android = pathlib.Path("android/app/src/main/assets/public/index.html").read_text()
+          for label, content in [("Studio HTML", studio), ("Android asset", android)]:
+              assert "trialDays:7" in content, f"{label}: default trial must be 7 days"
+              assert "Essai gratuit de 7 jours" in content, f"{label}: generated project prompt must say 7 days"
+              assert "Essais gratuits · 7 jours" in content, f"{label}: trial label must say 7 days"
+              assert "trialDays:3" not in content and "Essais gratuits · 3 jours" not in content, f"{label}: stale 3-day default"
+          print("PASS: Worker and AppForge Studio defaults use 168 hours / 7 days; existing trials are not migrated.")
           PY

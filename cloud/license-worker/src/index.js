@@ -219,7 +219,7 @@ async function startTrial(req, env) {
   const installationHash = await digest(installationId), now = new Date();
   let trial = await env.DB.prepare("SELECT started_at,expires_at FROM trials WHERE product_id=? AND installation_hash=?").bind(productId, installationHash).first();
   if (!trial) {
-    const hours = Math.max(1, Math.min(168, Number(env.TRIAL_HOURS || 72)));
+    const hours = Math.max(1, Math.min(168, Number(env.TRIAL_HOURS || 168)));
     const startedAt = now.toISOString(), expiresAt = new Date(now.getTime() + hours * 3600000).toISOString();
     await env.DB.prepare("INSERT OR IGNORE INTO trials(product_id,installation_hash,started_at,expires_at) VALUES(?,?,?,?)").bind(productId, installationHash, startedAt, expiresAt).run();
     trial = await env.DB.prepare("SELECT started_at,expires_at FROM trials WHERE product_id=? AND installation_hash=?").bind(productId, installationHash).first();

@@ -34,6 +34,8 @@ jobs:
         run: npm run test:ultimate
       - name: Test automatic license-based Cloud sync
         run: npm run test:cloud
+      - name: Test optional per-product collaboration administration
+        run: npm run test:collaboration
       - name: Package standalone HTML distribution
         run: |
           mkdir -p release-output

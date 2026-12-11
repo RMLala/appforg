@@ -33,6 +33,9 @@ async function verifySignedToken(env, token) {
   return claims;
 }
 async function cloudRights(env, productId, accessId, scope) {
+  let productPolicy = null;
+  try { productPolicy = await env.DB.prepare("SELECT cloud_enabled FROM product_cloud_policies WHERE product_id=?").bind(productId).first(); } catch {}
+  if (productPolicy && productPolicy.cloud_enabled !== 1) return { enabled: false, maxBytes: 0, requestsDay: 0, expiresAt: null, reason: "product_cloud_disabled" };
   if(scope==='trial'){const trial=await env.DB.prepare("SELECT expires_at FROM trials WHERE product_id=? AND installation_hash=?").bind(productId,accessId.slice(6)).first();return {enabled:!!trial&&Date.parse(trial.expires_at)>Date.now(),maxBytes:5242880,requestsDay:1000,expiresAt:trial?.expires_at||null};}
   const row=await env.DB.prepare("SELECT cloud_enabled,cloud_quota_bytes,cloud_requests_day,expires_at,status,paid_confirmed FROM licenses WHERE id=? AND product_id=?").bind(accessId,productId).first();
   return {enabled:!!row&&row.cloud_enabled===1&&row.status==='active'&&!!row.paid_confirmed&&(!row.expires_at||Date.parse(row.expires_at)>Date.now()),maxBytes:row?.cloud_quota_bytes||0,requestsDay:row?.cloud_requests_day||0,expiresAt:row?.expires_at||null};
@@ -251,9 +254,15 @@ async function activate(req, env) {
   }
   if (license.expires_at && new Date(license.expires_at).getTime() < Date.now()) return json({ error: "Cette licence a expiré." }, 403);
   const installationHash = await digest(installationId);
+  let productDeviceCap = 10;
+  try {
+    const policy = await env.DB.prepare("SELECT max_devices FROM product_cloud_policies WHERE product_id=?").bind(productId).first();
+    if (policy && Number.isInteger(Number(policy.max_devices))) productDeviceCap = Math.max(1, Math.min(10, Number(policy.max_devices)));
+  } catch {}
+  const effectiveDeviceLimit = Math.min(Number(license.max_devices) || 1, productDeviceCap);
   const prior = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(license.id, installationHash).first();
   if (!prior) {
-    await env.DB.prepare("INSERT OR IGNORE INTO activations(license_id,installation_hash,activated_at,last_seen) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM activations WHERE license_id=?) < (SELECT max_devices FROM licenses WHERE id=?)").bind(license.id,installationHash,new Date().toISOString(),new Date().toISOString(),license.id,license.id).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO activations(license_id,installation_hash,activated_at,last_seen) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM activations WHERE license_id=?) < ?").bind(license.id,installationHash,new Date().toISOString(),new Date().toISOString(),license.id,effectiveDeviceLimit).run();
     const registered=await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(license.id,installationHash).first();
     if(!registered)return json({error:"Nombre maximal d’appareils atteint."},403);
   } else {
@@ -365,6 +374,30 @@ async function handle(req, env) {
   }
   if (!path.startsWith("/admin/")) return json({ error: "Route inconnue." }, 404);
   if (!(await auth(req, env))) return json({ error: "Accès administrateur refusé." }, 401);
+  const featureRoute = path.match(/^\/admin\/apps\/([A-Z0-9_-]{3,40})\/features$/);
+  if (featureRoute && ["GET", "PUT"].includes(req.method)) {
+    const productId = featureRoute[1];
+    const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND product_id NOT IN (SELECT product_id FROM deleted_products)").bind(productId).first();
+    if (!product) return json({ error: "Application introuvable ou archivée." }, 404);
+    await env.DB.prepare("INSERT OR IGNORE INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,0,1,10,0,?, 'admin')").bind(productId,new Date().toISOString()).run();
+    if (req.method === "GET") {
+      const p = await env.DB.prepare("SELECT product_id AS productId,cloud_enabled AS cloudEnabled,collaboration_enabled AS collaborationEnabled,max_users AS maxUsers,max_devices AS maxDevices,workspace_enabled AS workspaceEnabled,updated_at AS updatedAt FROM product_cloud_policies WHERE product_id=?").bind(productId).first();
+      return json(p || {});
+    }
+    let d; try { d = await body(req); } catch { return json({ error: "JSON invalide." }, 400); }
+    const bool = v => v === true || v === 1;
+    const cloudEnabled = bool(d.cloudEnabled) ? 1 : 0;
+    const collaborationEnabled = bool(d.collaborationEnabled) ? 1 : 0;
+    const workspaceEnabled = bool(d.workspaceEnabled) ? 1 : 0;
+    const maxUsers = Number(d.maxUsers), maxDevices = Number(d.maxDevices);
+    if (!Number.isInteger(maxUsers) || maxUsers < 1 || maxUsers > 100) return json({ error: "Nombre d’utilisateurs invalide (1 à 100)." }, 400);
+    if (!Number.isInteger(maxDevices) || maxDevices < 1 || maxDevices > 10) return json({ error: "Nombre d’appareils invalide (1 à 10)." }, 400);
+    if (collaborationEnabled && (!cloudEnabled || !workspaceEnabled || maxUsers < 2)) return json({ error: "Le mode collaboratif exige le Cloud, un espace partagé et au moins 2 utilisateurs." }, 400);
+    const now = new Date().toISOString();
+    await env.DB.prepare("UPDATE product_cloud_policies SET cloud_enabled=?,collaboration_enabled=?,max_users=?,max_devices=?,workspace_enabled=?,updated_at=?,updated_by='admin' WHERE product_id=?").bind(cloudEnabled,collaborationEnabled,maxUsers,maxDevices,workspaceEnabled,now,productId).run();
+    const saved = await env.DB.prepare("SELECT product_id AS productId,cloud_enabled AS cloudEnabled,collaboration_enabled AS collaborationEnabled,max_users AS maxUsers,max_devices AS maxDevices,workspace_enabled AS workspaceEnabled,updated_at AS updatedAt FROM product_cloud_policies WHERE product_id=?").bind(productId).first();
+    return json({ ok: true, ...saved });
+  }
   if (path === "/admin/usage" && req.method === "GET") return json(await dailyUsage(env));
   if (path === "/admin/quotas" && req.method === "GET") return json(await adminQuotas(env));
   if (path === "/admin/trials" && req.method === "GET") {

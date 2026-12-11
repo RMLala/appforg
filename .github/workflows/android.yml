@@ -47,8 +47,16 @@ jobs:
           retention-days: 30
       - name: Package complete source project (tracked files only)
         run: |
+          mkdir -p release-output
           git archive --format=zip --output=release-output/AppForge-Studio-15.8.9-Source.zip HEAD
-          if unzip -l release-output/AppForge-Studio-15.8.9-Source.zip | grep -E '(^|/)(node_modules|\.gradle|local\.properties|release-key\.jks|\.env)      - name: Build API29 Debug APK for CI validation
+          test -s release-output/AppForge-Studio-15.8.9-Source.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppForge-Studio-15.8.9-Source
+          path: release-output/AppForge-Studio-15.8.9-Source.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Build API29 Debug APK for CI validation
         run: |
           chmod +x android/gradlew
           cd android

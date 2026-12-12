@@ -23,7 +23,8 @@ test('workspace collaboration migration creates the isolated multi-user schema',
       'workspace_invitations',
       'workspace_sessions',
       'workspace_audit_log',
-      'workspace_snapshots'
+      'workspace_snapshots',
+      'workspace_login_limits'
     ];
     const actual = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
     for (const name of expected) assert.ok(actual.includes(name), `missing table ${name}`);

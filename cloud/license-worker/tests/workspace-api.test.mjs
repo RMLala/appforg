@@ -5,6 +5,8 @@ import { webcrypto } from 'node:crypto';
 import fs from 'node:fs';
 import { handleWorkspace } from '../src/workspace.js';
 
+globalThis.crypto ??= webcrypto;
+
 const enc = new TextEncoder();
 const b64u = bytes => Buffer.from(bytes).toString('base64url');
 const sha256 = async value => Buffer.from(await webcrypto.subtle.digest('SHA-256', enc.encode(value))).toString('hex');

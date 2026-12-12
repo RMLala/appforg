@@ -260,6 +260,7 @@ async function createInvitation(req, env, ctx) {
   const email = normalizeEmail(data.email), role = String(data.role || "viewer");
   if (!validEmail(email) || !new Set(["admin", "manager", "editor", "viewer"]).has(role))
     return json({ error: "E-mail ou rôle invalide." }, 400);
+  if (ctx.role === "admin" && role === "admin") return json({ error: "Seul le propriétaire peut inviter un administrateur." }, 403);
   await env.DB.prepare("UPDATE workspace_invitations SET status='expired' WHERE workspace_id=? AND status='pending' AND expires_at<=?")
     .bind(ctx.workspaceId, now()).run();
   const existing = await env.DB.prepare("SELECT id FROM workspace_users WHERE workspace_id=? AND email_normalized=?")

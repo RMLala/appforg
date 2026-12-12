@@ -252,6 +252,44 @@ test('workspace API supports one shared licence, named users and shared revision
       env, new URL('https://worker.test/v1/workspace/me')
     );
     assert.equal(revokedSession.status, 401);
+
+    // A second organization with its own licence must never see CPV workspace snapshots.
+    const secondProductId = 'OTHER-TEST';
+    const secondLicenseId = 'license-other-workspace';
+    const secondInstallationHash = await sha256('other-installation-device-0002');
+    db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
+      .run(secondProductId, 'Other test', 'active', timestamp);
+    db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY-2',?,1)")
+      .run(secondLicenseId, secondProductId, 'Other synthetic customer', '', 'test-only-code-hash-2', timestamp);
+    db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
+      .run(secondLicenseId, secondInstallationHash, timestamp, timestamp);
+    db.prepare("INSERT INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,1,2,5,1,?,'test')")
+      .run(secondProductId, timestamp);
+    const secondCloudToken = await signedCloudToken(pair.privateKey, {
+      v: 1, kind: 'cloud', scope: 'license', product: secondProductId, access: secondLicenseId,
+      install: secondInstallationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
+    });
+    const secondBootstrap = await handleWorkspace(
+      request('/v1/workspace/bootstrap', 'POST', {
+        workspaceName: 'Autre organisation',
+        ownerName: 'Autre propriétaire',
+        email: 'owner@other.example.test',
+        password: 'Other-Strong-Workspace-2026'
+      }, secondCloudToken),
+      env,
+      new URL('https://worker.test/v1/workspace/bootstrap')
+    );
+    assert.equal(secondBootstrap.status, 201);
+    const secondOwner = await secondBootstrap.json();
+    const isolatedRead = await handleWorkspace(
+      request('/v1/workspace/snapshot?resource=accounts', 'GET', undefined, secondOwner.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/snapshot?resource=accounts')
+    );
+    assert.equal(isolatedRead.status, 200);
+    const isolatedData = await isolatedRead.json();
+    assert.equal(isolatedData.revision, 0);
+    assert.equal(isolatedData.snapshot, null);
   } finally {
     db.close();
   }

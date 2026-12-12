@@ -191,6 +191,31 @@ test('workspace API supports one shared licence, named users and shared revision
     );
     assert.equal(viewerAccepted.status, 201);
 
+    const promoteMember = await handleWorkspace(
+      request('/v1/workspace/users/' + memberData.user.id, 'PATCH', { role: 'admin' }, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/users/' + memberData.user.id)
+    );
+    assert.equal(promoteMember.status, 200);
+    const adminLogin = await handleWorkspace(
+      request('/v1/workspace/login', 'POST', {
+        email: 'member@example.test',
+        password: 'Another-Strong-Workspace-2026'
+      }, cloudToken),
+      env, new URL('https://worker.test/v1/workspace/login')
+    );
+    assert.equal(adminLogin.status, 200);
+    const adminData = await adminLogin.json();
+    const deniedAdminInvite = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', { email: 'newadmin@example.test', role: 'admin' }, adminData.session.token),
+      env, new URL('https://worker.test/v1/workspace/invitations')
+    );
+    assert.equal(deniedAdminInvite.status, 403);
+    const demoteMember = await handleWorkspace(
+      request('/v1/workspace/users/' + memberData.user.id, 'PATCH', { role: 'editor' }, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/users/' + memberData.user.id)
+    );
+    assert.equal(demoteMember.status, 200);
+
     const viewerLogin = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {
         email: 'viewer@example.test', password: 'Viewer-Strong-Workspace-2026'

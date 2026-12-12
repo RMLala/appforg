@@ -237,20 +237,54 @@ async function acceptInvitation(req, env) {
       product.policyCloudEnabled !== 1 || product.collaborationEnabled !== 1 || product.workspaceEnabled !== 1 ||
       (product.licenseExpires && Date.parse(product.licenseExpires) <= Date.now()))
     return json({ error: "Licence ou droits de collaboration inactifs." }, 403);
-  const count = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM workspace_users WHERE workspace_id=? AND status IN ('active','invited')) + (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id=? AND status='pending' AND expires_at>?) AS n")
-    .bind(invitation.workspaceId, invitation.workspaceId, now()).first();
-  if (Number(count?.n || 0) > Number(product.maxUsers || 1)) return json({ error: "Nombre maximal d’utilisateurs atteint." }, 409);
   const userId = uuid(), timestamp = now(), passwordData = await hashPassword(data.password);
+  const invitationHash = await sha256(invitationToken);
+  let accepted;
   try {
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO workspace_users(id,workspace_id,email_normalized,display_name,password_hash,password_scheme,password_salt,status,created_at) VALUES(?,?,?,?,?,?,?,'active',?)")
-        .bind(userId, invitation.workspaceId, invitation.email, String(data.displayName).trim(), passwordData.hash, passwordData.scheme, passwordData.salt, timestamp),
-      env.DB.prepare("INSERT INTO workspace_memberships(workspace_id,user_id,role,status,created_at,updated_at) VALUES(?,?,?,'active',?,?)")
-        .bind(invitation.workspaceId, userId, invitation.role, timestamp, timestamp),
-      env.DB.prepare("UPDATE workspace_invitations SET status='accepted',accepted_at=? WHERE id=? AND status='pending'")
-        .bind(timestamp, invitation.id)
+    // Seat validation and user creation happen in the same atomic D1 batch.
+    // Pending invitations already reserve seats; accepting one must not increase
+    // the total (active users + unexpired pending invitations).
+    accepted = await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO workspace_users(id,workspace_id,email_normalized,display_name,password_hash,password_scheme,password_salt,status,created_at)
+        SELECT ?,i.workspace_id,i.email_normalized,?,?,?,?, 'active',?
+        FROM workspace_invitations i
+        JOIN workspaces w ON w.id=i.workspace_id
+        JOIN licenses l ON l.id=w.license_id AND l.product_id=w.product_id
+        JOIN products p ON p.product_id=w.product_id
+        JOIN product_cloud_policies cp ON cp.product_id=w.product_id
+        WHERE i.id=? AND i.token_hash=? AND i.status='pending' AND i.expires_at>?
+          AND w.status='active' AND l.status='active' AND l.paid_confirmed=1
+          AND l.cloud_enabled=1 AND p.status='active' AND cp.cloud_enabled=1
+          AND cp.collaboration_enabled=1 AND cp.workspace_enabled=1
+          AND (l.expires_at IS NULL OR l.expires_at>?)
+          AND (
+            (SELECT COUNT(*) FROM workspace_users WHERE workspace_id=i.workspace_id AND status IN ('active','invited')) +
+            (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id=i.workspace_id AND status='pending' AND expires_at>?)
+          ) <= cp.max_users
+      `).bind(userId, String(data.displayName).trim(), passwordData.hash, passwordData.scheme, passwordData.salt, timestamp,
+        invitation.id, invitationHash, timestamp, timestamp, timestamp),
+      env.DB.prepare(`
+        INSERT INTO workspace_memberships(workspace_id,user_id,role,status,created_at,updated_at)
+        SELECT i.workspace_id,?,i.role,'active',?,?
+        FROM workspace_invitations i
+        WHERE i.id=? AND i.status='pending'
+          AND EXISTS (SELECT 1 FROM workspace_users u WHERE u.id=? AND u.workspace_id=i.workspace_id)
+      `).bind(userId, timestamp, timestamp, invitation.id, userId),
+      env.DB.prepare(`
+        UPDATE workspace_invitations SET status='accepted',accepted_at=?
+        WHERE id=? AND status='pending'
+          AND EXISTS (SELECT 1 FROM workspace_users u WHERE u.id=? AND u.workspace_id=workspace_invitations.workspace_id)
+      `).bind(timestamp, invitation.id, userId),
+      env.DB.prepare(`
+        INSERT INTO workspace_audit_log(id,workspace_id,actor_user_id,action,entity_type,entity_id,metadata_json,created_at)
+        SELECT ?,?,?,'invitation.accepted','user',?,?,?
+        WHERE EXISTS (SELECT 1 FROM workspace_users WHERE id=? AND workspace_id=?)
+      `).bind(uuid(), invitation.workspaceId, userId, userId, JSON.stringify({ email: invitation.email, role: invitation.role }), timestamp, userId, invitation.workspaceId)
     ]);
-  } catch { return json({ error: "Invitation déjà utilisée ou compte déjà existant." }, 409); }
+  } catch { return json({ error: "Invitation déjà utilisée, compte existant ou siège indisponible." }, 409); }
+  if (!(accepted?.[0]?.meta?.changes > 0) || !(accepted?.[1]?.meta?.changes > 0) || !(accepted?.[2]?.meta?.changes > 0))
+    return json({ error: "Invitation déjà utilisée ou nombre maximal d’utilisateurs atteint." }, 409);
   return json({ ok: true, workspaceId: invitation.workspaceId, user: { id: userId, email: invitation.email, displayName: String(data.displayName).trim(), role: invitation.role } }, 201);
 }
 async function createInvitation(req, env, ctx) {

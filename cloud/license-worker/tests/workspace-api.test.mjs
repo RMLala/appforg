@@ -215,6 +215,15 @@ test('workspace API supports one shared licence, named users and shared revision
       env, new URL('https://worker.test/v1/workspace/users/' + memberData.user.id)
     );
     assert.equal(demoteMember.status, 200);
+    const refreshedMemberLogin = await handleWorkspace(
+      request('/v1/workspace/login', 'POST', {
+        email: 'member@example.test',
+        password: 'Another-Strong-Workspace-2026'
+      }, cloudToken),
+      env, new URL('https://worker.test/v1/workspace/login')
+    );
+    assert.equal(refreshedMemberLogin.status, 200);
+    memberData.session = (await refreshedMemberLogin.json()).session;
 
     const viewerLogin = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {

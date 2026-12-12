@@ -303,9 +303,10 @@ async function manageUsers(req, env, ctx, url, path) {
     `).bind(ctx.workspaceId).all();
     return json({ users: rows.results || [] });
   }
-  const match = path.match(/^\\/v1\\/workspace\\/users\\/([A-Za-z0-9-]{1,80})$/);
-  if (!match || req.method !== "PATCH") return json({ error: "Route ou méthode utilisateurs inconnue." }, 404);
-  const targetId = match[1];
+  const userPathPrefix = "/v1/workspace/users/";
+  const targetId = path.startsWith(userPathPrefix) ? path.slice(userPathPrefix.length) : "";
+  if (!/^[A-Za-z0-9-]{1,80}$/.test(targetId) || req.method !== "PATCH")
+    return json({ error: "Route ou méthode utilisateurs inconnue." }, 404);
   const data = await readJson(req);
   if (!data || (!Object.hasOwn(data, "role") && !Object.hasOwn(data, "status")))
     return json({ error: "Un rôle ou un état valide est requis." }, 400);

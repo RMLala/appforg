@@ -222,9 +222,9 @@ async function acceptInvitation(req, env) {
       product.policyCloudEnabled !== 1 || product.collaborationEnabled !== 1 || product.workspaceEnabled !== 1 ||
       (product.licenseExpires && Date.parse(product.licenseExpires) <= Date.now()))
     return json({ error: "Licence ou droits de collaboration inactifs." }, 403);
-  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM workspace_users WHERE workspace_id=? AND status IN ('active','invited')")
-    .bind(invitation.workspaceId).first();
-  if (Number(count?.n || 0) >= Number(product.maxUsers || 1)) return json({ error: "Nombre maximal d’utilisateurs atteint." }, 409);
+  const count = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM workspace_users WHERE workspace_id=? AND status IN ('active','invited')) + (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id=? AND status='pending' AND expires_at>?) AS n")
+    .bind(invitation.workspaceId, invitation.workspaceId, now()).first();
+  if (Number(count?.n || 0) > Number(product.maxUsers || 1)) return json({ error: "Nombre maximal d’utilisateurs atteint." }, 409);
   const userId = uuid(), timestamp = now(), passwordData = await hashPassword(data.password);
   try {
     await env.DB.batch([
@@ -245,14 +245,17 @@ async function createInvitation(req, env, ctx) {
   const email = normalizeEmail(data.email), role = String(data.role || "viewer");
   if (!validEmail(email) || !new Set(["admin", "manager", "editor", "viewer"]).has(role))
     return json({ error: "E-mail ou rôle invalide." }, 400);
-  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM workspace_users WHERE workspace_id=? AND status IN ('active','invited')")
-    .bind(ctx.workspaceId).first();
+  const count = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM workspace_users WHERE workspace_id=? AND status IN ('active','invited')) + (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id=? AND status='pending' AND expires_at>?) AS n")
+    .bind(ctx.workspaceId, ctx.workspaceId, now()).first();
   const policy = await env.DB.prepare("SELECT max_users AS maxUsers FROM product_cloud_policies WHERE product_id=?")
     .bind(ctx.productId).first();
   if (Number(count?.n || 0) >= Number(policy?.maxUsers || 1)) return json({ error: "Nombre maximal d’utilisateurs atteint." }, 409);
   const existing = await env.DB.prepare("SELECT id FROM workspace_users WHERE workspace_id=? AND email_normalized=?")
     .bind(ctx.workspaceId, email).first();
   if (existing) return json({ error: "Cet e-mail possède déjà un compte dans cet espace." }, 409);
+  const pending = await env.DB.prepare("SELECT id FROM workspace_invitations WHERE workspace_id=? AND email_normalized=? AND status='pending' AND expires_at>?")
+    .bind(ctx.workspaceId, email, now()).first();
+  if (pending) return json({ error: "Une invitation non expirée existe déjà pour cet e-mail." }, 409);
   const invitationToken = randomToken(32), invitationId = uuid(), timestamp = now();
   const expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
   await env.DB.prepare(`

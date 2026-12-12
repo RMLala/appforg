@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { webcrypto } from 'node:crypto';
+import fs from 'node:fs';
+import { handleWorkspace } from '../src/workspace.js';
+
+const enc = new TextEncoder();
+const b64u = bytes => Buffer.from(bytes).toString('base64url');
+const sha256 = async value => Buffer.from(await webcrypto.subtle.digest('SHA-256', enc.encode(value))).toString('hex');
+
+function makeD1(db) {
+  return {
+    prepare(sql) {
+      let params = [];
+      const statement = db.prepare(sql);
+      const api = {
+        bind(...values) { params = values; return api; },
+        async first() { return statement.get(...params) ?? null; },
+        async all() { return { results: statement.all(...params) }; },
+        async run() {
+          const result = statement.run(...params);
+          return { meta: { changes: Number(result.changes || 0), last_row_id: Number(result.lastInsertRowid || 0) } };
+        }
+      };
+      return api;
+    },
+    async batch(statements) {
+      db.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        db.exec('COMMIT');
+        return results;
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+    }
+  };
+}
+
+async function signedCloudToken(privateKey, claims) {
+  const payload = b64u(enc.encode(JSON.stringify(claims)));
+  const signature = await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, enc.encode(payload));
+  return payload + '.' + b64u(signature);
+}
+
+function request(path, method, body, token) {
+  return new Request('https://worker.test' + path, {
+    method,
+    headers: {
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: 'Bearer ' + token } : {})
+    },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+}
+
+test('workspace API supports one shared licence, named users and shared revisioned snapshots', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  const migrations = new URL('../migrations/', import.meta.url);
+  for (const file of fs.readdirSync(migrations).filter(name => name.endsWith('.sql')).sort())
+    db.exec(fs.readFileSync(new URL(file, migrations), 'utf8'));
+
+  const productId = 'CPV-TEST';
+  const licenseId = 'license-cpv-workspace';
+  const installationId = 'test-installation-device-0001';
+  const installationHash = await sha256(installationId);
+  const timestamp = new Date().toISOString();
+  db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
+    .run(productId, 'CPV test', 'active', timestamp);
+  db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY',?,1)")
+    .run(licenseId, productId, 'Synthetic customer', '', 'test-only-code-hash', timestamp, timestamp);
+  db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
+    .run(licenseId, installationHash, timestamp, timestamp);
+  db.prepare("UPDATE product_cloud_policies SET cloud_enabled=1,collaboration_enabled=1,workspace_enabled=1,max_users=3 WHERE product_id=?")
+    .run(productId);
+
+  const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const privateJwk = await webcrypto.subtle.exportKey('jwk', pair.privateKey);
+  const env = { DB: makeD1(db), LICENSE_SIGNING_PRIVATE_JWK: JSON.stringify(privateJwk) };
+  const cloudToken = await signedCloudToken(pair.privateKey, {
+    v: 1, kind: 'cloud', scope: 'license', product: productId, access: licenseId,
+    install: installationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
+  });
+
+  try {
+    const bootstrap = await handleWorkspace(
+      request('/v1/workspace/bootstrap', 'POST', {
+        workspaceName: 'CPV Organisation',
+        ownerName: 'Compte propriétaire',
+        email: 'owner@example.test',
+        password: 'Correct-Horse-Workspace-2026'
+      }, cloudToken),
+      env,
+      new URL('https://worker.test/v1/workspace/bootstrap')
+    );
+    assert.equal(bootstrap.status, 201);
+    const ownerData = await bootstrap.json();
+    assert.equal(ownerData.user.role, 'owner');
+
+    const invitationResponse = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', {
+        email: 'member@example.test',
+        role: 'editor'
+      }, ownerData.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/invitations')
+    );
+    assert.equal(invitationResponse.status, 201);
+    const invitationData = await invitationResponse.json();
+
+    const accepted = await handleWorkspace(
+      request('/v1/workspace/invitations/accept', 'POST', {
+        invitationToken: invitationData.invitation.invitationToken,
+        displayName: 'Collaborateur',
+        password: 'Another-Strong-Workspace-2026'
+      }),
+      env,
+      new URL('https://worker.test/v1/workspace/invitations/accept')
+    );
+    assert.equal(accepted.status, 201);
+    assert.equal((await accepted.json()).user.role, 'editor');
+
+    const login = await handleWorkspace(
+      request('/v1/workspace/login', 'POST', {
+        email: 'member@example.test',
+        password: 'Another-Strong-Workspace-2026'
+      }, cloudToken),
+      env,
+      new URL('https://worker.test/v1/workspace/login')
+    );
+    assert.equal(login.status, 200);
+    const memberData = await login.json();
+
+    const write = await handleWorkspace(
+      request('/v1/workspace/snapshot?resource=accounts', 'PUT', {
+        expectedRevision: 0,
+        snapshot: { accounts: [{ id: 'A-1', label: 'Shared account' }] }
+      }, ownerData.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/snapshot?resource=accounts')
+    );
+    assert.equal(write.status, 200);
+    assert.equal((await write.json()).revision, 1);
+
+    const read = await handleWorkspace(
+      request('/v1/workspace/snapshot?resource=accounts', 'GET', undefined, memberData.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/snapshot?resource=accounts')
+    );
+    assert.equal(read.status, 200);
+    const shared = await read.json();
+    assert.equal(shared.revision, 1);
+    assert.equal(shared.snapshot.accounts[0].label, 'Shared account');
+
+    const conflict = await handleWorkspace(
+      request('/v1/workspace/snapshot?resource=accounts', 'PUT', {
+        expectedRevision: 0,
+        snapshot: { accounts: [] }
+      }, memberData.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/snapshot?resource=accounts')
+    );
+    assert.equal(conflict.status, 409);
+  } finally {
+    db.close();
+  }
+});

@@ -346,7 +346,7 @@ test('workspace API supports one shared licence, named users and shared revision
       .run(secondLicenseId, otherInstallationHash, timestamp, timestamp);
     db.prepare("INSERT INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,1,2,5,1,?,'test')")
       .run(secondProductId, timestamp);
-    const secondCloudToken = await signedCloudToken(pair.privateKey, {
+    const otherProductCloudToken = await signedCloudToken(pair.privateKey, {
       v: 1, kind: 'cloud', scope: 'license', product: secondProductId, access: secondLicenseId,
       install: otherInstallationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
     });
@@ -356,7 +356,7 @@ test('workspace API supports one shared licence, named users and shared revision
         ownerName: 'Autre propriétaire',
         email: 'owner@other.example.test',
         password: 'Other-Strong-Workspace-2026'
-      }, secondCloudToken),
+      }, otherProductCloudToken),
       env,
       new URL('https://worker.test/v1/workspace/bootstrap')
     );

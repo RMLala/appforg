@@ -214,6 +214,34 @@ test('workspace API supports one shared licence, named users and shared revision
     );
     assert.equal(quotaInvitation.status, 409);
 
+    const userList = await handleWorkspace(
+      request('/v1/workspace/users', 'GET', undefined, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/users')
+    );
+    assert.equal(userList.status, 200);
+    assert.equal((await userList.json()).users.length, 3);
+
+    const suspendViewer = await handleWorkspace(
+      request('/v1/workspace/users/' + viewerData.user.id, 'PATCH', { status: 'suspended' }, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/users/' + viewerData.user.id)
+    );
+    assert.equal(suspendViewer.status, 200);
+    assert.equal((await suspendViewer.json()).sessionsRevoked, true);
+
+    const suspendedViewerAccess = await handleWorkspace(
+      request('/v1/workspace/me', 'GET', undefined, viewerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/me')
+    );
+    assert.equal(suspendedViewerAccess.status, 401);
+
+    const auditLog = await handleWorkspace(
+      request('/v1/workspace/audit?limit=20', 'GET', undefined, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/audit?limit=20')
+    );
+    assert.equal(auditLog.status, 200);
+    const auditData = await auditLog.json();
+    assert.ok(auditData.events.some(event => event.action === 'user.updated'));
+
     const logout = await handleWorkspace(
       request('/v1/workspace/logout', 'POST', {}, memberData.session.token),
       env, new URL('https://worker.test/v1/workspace/logout')

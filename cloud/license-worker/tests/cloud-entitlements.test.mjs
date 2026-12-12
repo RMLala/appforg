@@ -17,3 +17,32 @@ s.sql.prepare("UPDATE licenses SET expires_at='2020-01-01T00:00:00Z' WHERE id=?"
 test('Concurrent device activations cannot exceed max_devices',async()=>{const s=await fixture();try{const l=await s.create(1);const responses=await Promise.all(['synthetic-device-one','synthetic-device-two'].map(id=>s.activate(l,id)));assert.deepEqual(responses.map(x=>x.status).sort(),[200,403]);assert.equal(s.sql.prepare('SELECT COUNT(*) n FROM activations WHERE license_id=?').get(l.id).n,1);}finally{s.sql.close();}});
 
 test('Authorized license can delete its cloud snapshot without affecting another resource',async()=>{const s=await fixture();try{const l=await s.create(),activation=await s.activate(l,'synthetic-delete-device');assert.equal(activation.status,200);const token=activation.body.cloudAccess.token;await s.admin('/admin/licenses/'+l.id+'/cloud','PATCH',{enabled:true,maxBytes:2048,requestsDay:50});assert.equal((await s.call(path('default'),'PUT',{expectedRevision:0,snapshot:{encrypted:'fixture-ciphertext'}},token)).status,200);const deleted=await s.call(path('default'),'DELETE',null,token);assert.equal(deleted.status,200);assert.equal(deleted.body.ok,true);assert.equal(deleted.body.deleted,1);assert.equal((await s.call(path('default'),'GET',null,token)).body.snapshot,null);assert.equal((await s.call(path('other-resource'),'GET',null,token)).body.snapshot,null);}finally{s.sql.close();}});
+
+test('Product Cloud policy is provisioned for new apps and missing policy fails closed', async () => {
+  const s = await fixture();
+  try {
+    const license = await s.create();
+    const policy = s.sql.prepare('SELECT cloud_enabled,collaboration_enabled,max_users,workspace_enabled FROM product_cloud_policies WHERE product_id=?').get('CPV-HEBDO');
+    assert.equal(policy.cloud_enabled, 1);
+    assert.equal(policy.collaboration_enabled, 0);
+    assert.equal(policy.max_users, 1);
+    assert.equal(policy.workspace_enabled, 0);
+    s.sql.prepare('DELETE FROM product_cloud_policies WHERE product_id=?').run('CPV-HEBDO');
+    const activation = await s.activate(license, 'synthetic-missing-policy-device');
+    assert.equal(activation.status, 200);
+    assert.equal(activation.body.cloudAccess.enabled, false);
+    assert.equal(activation.body.cloudAccess.token, undefined);
+  } finally { s.sql.close(); }
+});
+
+test('Unavailable product Cloud policy table fails closed', async () => {
+  const s = await fixture();
+  try {
+    const license = await s.create();
+    s.sql.exec('DROP TABLE product_cloud_policies');
+    const activation = await s.activate(license, 'synthetic-unavailable-policy-device');
+    assert.equal(activation.status, 200);
+    assert.equal(activation.body.cloudAccess.enabled, false);
+    assert.equal(activation.body.cloudAccess.token, undefined);
+  } finally { s.sql.close(); }
+});

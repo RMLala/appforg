@@ -27,6 +27,9 @@ test('workspace collaboration migration creates the isolated multi-user schema',
     ];
     const actual = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(row => row.name);
     for (const name of expected) assert.ok(actual.includes(name), `missing table ${name}`);
+    const userColumns = db.prepare("PRAGMA table_info(workspace_users)").all().map(column => column.name);
+    assert.ok(userColumns.includes('password_salt'), 'password_salt migration must be applied');
+    assert.ok(userColumns.includes('password_scheme'), 'password scheme must be explicit');
 
     db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
       .run('CPV-TEST', 'CPV test fixture', 'active', '2026-12-12T00:00:00.000Z');

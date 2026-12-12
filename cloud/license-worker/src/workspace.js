@@ -288,6 +288,72 @@ async function createInvitation(req, env, ctx) {
   // The calling application must deliver this one-time token through its own trusted channel.
   return json({ ok: true, invitation: { id: invitationId, email, role, expiresAt, invitationToken, delivery: "manual_or_integrated" } }, 201);
 }
+async function manageUsers(req, env, ctx, url, path) {
+  if (!["owner", "admin"].includes(ctx.role)) return json({ error: "Droits administrateur requis." }, 403);
+  if (path === "/v1/workspace/users" && req.method === "GET") {
+    const rows = await env.DB.prepare(`
+      SELECT u.id,u.email_normalized AS email,u.display_name AS displayName,
+        u.status AS userStatus,m.role,m.status AS membershipStatus,
+        u.created_at AS createdAt,u.last_login_at AS lastLoginAt
+      FROM workspace_users u
+      JOIN workspace_memberships m ON m.workspace_id=u.workspace_id AND m.user_id=u.id
+      WHERE u.workspace_id=?
+      ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+        u.display_name COLLATE NOCASE
+    `).bind(ctx.workspaceId).all();
+    return json({ users: rows.results || [] });
+  }
+  const match = path.match(/^\\/v1\\/workspace\\/users\\/([A-Za-z0-9-]{1,80})$/);
+  if (!match || req.method !== "PATCH") return json({ error: "Route ou méthode utilisateurs inconnue." }, 404);
+  const targetId = match[1];
+  const data = await readJson(req);
+  if (!data || (!Object.hasOwn(data, "role") && !Object.hasOwn(data, "status")))
+    return json({ error: "Un rôle ou un état valide est requis." }, 400);
+  const target = await env.DB.prepare(`
+    SELECT u.id,u.status AS userStatus,m.role,m.status AS membershipStatus
+    FROM workspace_users u
+    JOIN workspace_memberships m ON m.workspace_id=u.workspace_id AND m.user_id=u.id
+    WHERE u.workspace_id=? AND u.id=?
+  `).bind(ctx.workspaceId, targetId).first();
+  if (!target) return json({ error: "Utilisateur introuvable dans cet espace." }, 404);
+  if (target.role === "owner") return json({ error: "Le propriétaire ne peut pas être modifié par cette route." }, 409);
+  if (ctx.role === "admin" && target.role === "admin")
+    return json({ error: "Seul le propriétaire peut modifier un administrateur." }, 403);
+  const nextRole = Object.hasOwn(data, "role") ? String(data.role) : target.role;
+  const nextStatus = Object.hasOwn(data, "status") ? String(data.status) : target.membershipStatus;
+  const allowedRoles = ctx.role === "owner"
+    ? new Set(["admin", "manager", "editor", "viewer"])
+    : new Set(["manager", "editor", "viewer"]);
+  if (!allowedRoles.has(nextRole) || !["active", "suspended", "revoked"].includes(nextStatus))
+    return json({ error: "Rôle ou état non autorisé." }, 400);
+  const userStatus = nextStatus === "active" ? "active" : nextStatus === "suspended" ? "suspended" : "disabled";
+  const timestamp = now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE workspace_memberships SET role=?,status=?,updated_at=? WHERE workspace_id=? AND user_id=?")
+      .bind(nextRole, nextStatus, timestamp, ctx.workspaceId, targetId),
+    env.DB.prepare("UPDATE workspace_users SET status=? WHERE workspace_id=? AND id=?")
+      .bind(userStatus, ctx.workspaceId, targetId),
+    env.DB.prepare("UPDATE workspace_sessions SET revoked_at=? WHERE workspace_id=? AND user_id=? AND revoked_at IS NULL")
+      .bind(timestamp, ctx.workspaceId, targetId),
+    env.DB.prepare("INSERT INTO workspace_audit_log(id,workspace_id,actor_user_id,action,entity_type,entity_id,metadata_json,created_at) VALUES(?,?,?,?,?,?,?,?)")
+      .bind(uuid(), ctx.workspaceId, ctx.userId, "user.updated", "user", targetId, JSON.stringify({ role: nextRole, status: nextStatus }), timestamp)
+  ]);
+  return json({ ok: true, user: { id: targetId, role: nextRole, status: nextStatus }, sessionsRevoked: true });
+}
+async function listAudit(req, env, ctx, url) {
+  if (!["owner", "admin"].includes(ctx.role)) return json({ error: "Droits administrateur requis." }, 403);
+  const rawLimit = Number(url.searchParams.get("limit") || 50);
+  const limit = Number.isInteger(rawLimit) ? Math.max(1, Math.min(rawLimit, 100)) : 50;
+  const rows = await env.DB.prepare(`
+    SELECT id,actor_user_id AS actorUserId,action,entity_type AS entityType,
+      entity_id AS entityId,metadata_json AS metadata,created_at AS createdAt
+    FROM workspace_audit_log WHERE workspace_id=?
+    ORDER BY created_at DESC LIMIT ?
+  `).bind(ctx.workspaceId, limit).all();
+  return json({ events: (rows.results || []).map(row => ({
+    ...row, metadata: (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })()
+  })) });
+}
 async function snapshots(req, env, ctx, url) {
   const resource = String(url.searchParams.get("resource") || "default");
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(resource)) return json({ error: "Identifiant de ressource invalide." }, 400);
@@ -332,6 +398,8 @@ async function workspaceRoute(req, env, url, path) {
     return json({ ok: true });
   }
   if (path === "/v1/workspace/invitations" && req.method === "POST") return createInvitation(req, env, ctx);
+  if (path === "/v1/workspace/users" || path.startsWith("/v1/workspace/users/")) return manageUsers(req, env, ctx, url, path);
+  if (path === "/v1/workspace/audit" && req.method === "GET") return listAudit(req, env, ctx, url);
   if (path === "/v1/workspace/snapshot" && ["GET", "PUT"].includes(req.method)) return snapshots(req, env, ctx, url);
   return json({ error: "Route workspace inconnue." }, 404);
 }

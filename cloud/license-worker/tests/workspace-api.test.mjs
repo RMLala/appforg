@@ -167,6 +167,63 @@ test('workspace API supports one shared licence, named users and shared revision
       new URL('https://worker.test/v1/workspace/snapshot?resource=accounts')
     );
     assert.equal(conflict.status, 409);
+
+    const viewerInvitation = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', { email: 'viewer@example.test', role: 'viewer' }, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/invitations')
+    );
+    assert.equal(viewerInvitation.status, 201);
+    const viewerInviteData = await viewerInvitation.json();
+
+    const duplicateInvitation = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', { email: 'viewer@example.test', role: 'viewer' }, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/invitations')
+    );
+    assert.equal(duplicateInvitation.status, 409);
+
+    const viewerAccepted = await handleWorkspace(
+      request('/v1/workspace/invitations/accept', 'POST', {
+        invitationToken: viewerInviteData.invitation.invitationToken,
+        displayName: 'Lecteur',
+        password: 'Viewer-Strong-Workspace-2026'
+      }),
+      env, new URL('https://worker.test/v1/workspace/invitations/accept')
+    );
+    assert.equal(viewerAccepted.status, 201);
+
+    const viewerLogin = await handleWorkspace(
+      request('/v1/workspace/login', 'POST', {
+        email: 'viewer@example.test', password: 'Viewer-Strong-Workspace-2026'
+      }, cloudToken),
+      env, new URL('https://worker.test/v1/workspace/login')
+    );
+    assert.equal(viewerLogin.status, 200);
+    const viewerData = await viewerLogin.json();
+
+    const deniedWrite = await handleWorkspace(
+      request('/v1/workspace/snapshot?resource=accounts', 'PUT', {
+        expectedRevision: 1, snapshot: { accounts: [] }
+      }, viewerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/snapshot?resource=accounts')
+    );
+    assert.equal(deniedWrite.status, 403);
+
+    const quotaInvitation = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', { email: 'fourth@example.test', role: 'viewer' }, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/invitations')
+    );
+    assert.equal(quotaInvitation.status, 409);
+
+    const logout = await handleWorkspace(
+      request('/v1/workspace/logout', 'POST', {}, memberData.session.token),
+      env, new URL('https://worker.test/v1/workspace/logout')
+    );
+    assert.equal(logout.status, 200);
+    const revokedSession = await handleWorkspace(
+      request('/v1/workspace/me', 'GET', undefined, memberData.session.token),
+      env, new URL('https://worker.test/v1/workspace/me')
+    );
+    assert.equal(revokedSession.status, 401);
   } finally {
     db.close();
   }

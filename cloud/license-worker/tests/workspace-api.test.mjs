@@ -72,11 +72,11 @@ test('workspace API supports one shared licence, named users and shared revision
   db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
     .run(productId, 'CPV test', 'active', timestamp);
   db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY',?,1)")
-    .run(licenseId, productId, 'Synthetic customer', '', 'test-only-code-hash', timestamp, timestamp);
+    .run(licenseId, productId, 'Synthetic customer', '', 'test-only-code-hash', timestamp);
   db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
     .run(licenseId, installationHash, timestamp, timestamp);
-  db.prepare("UPDATE product_cloud_policies SET cloud_enabled=1,collaboration_enabled=1,workspace_enabled=1,max_users=3 WHERE product_id=?")
-    .run(productId);
+  db.prepare("INSERT INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,1,3,5,1,?,'test')")
+    .run(productId, timestamp);
 
   const pair = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
   const privateJwk = await webcrypto.subtle.exportKey('jwk', pair.privateKey);

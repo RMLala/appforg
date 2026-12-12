@@ -179,6 +179,11 @@ async function login(req, env) {
   const email = normalizeEmail(data.email);
   if (!validEmail(email) || typeof data.password !== "string" || data.password.length > 128)
     return json({ error: "Identifiants invalides." }, 400);
+  const emailHash = await sha256(email), timestamp = now();
+  const limit = await env.DB.prepare("SELECT failed_attempts AS failedAttempts,window_started_at AS windowStartedAt,locked_until AS lockedUntil FROM workspace_login_limits WHERE workspace_id=? AND email_hash=?")
+    .bind(workspace.id, emailHash).first();
+  if (limit?.lockedUntil && Date.parse(limit.lockedUntil) > Date.now())
+    return json({ error: "Trop de tentatives. Réessayez dans 15 minutes." }, 429);
   const user = await env.DB.prepare(`
     SELECT u.id,u.password_hash AS passwordHash,u.password_scheme AS passwordScheme,
       u.password_salt AS passwordSalt,u.display_name AS displayName,u.status,
@@ -187,9 +192,18 @@ async function login(req, env) {
       ON m.workspace_id=u.workspace_id AND m.user_id=u.id
     WHERE u.workspace_id=? AND u.email_normalized=?
   `).bind(workspace.id, email).first();
-  if (!user || user.status !== "active" || user.membershipStatus !== "active" ||
-      !await verifyPassword(data.password, { password_hash: user.passwordHash, password_scheme: user.passwordScheme, password_salt: user.passwordSalt }))
-    return json({ error: "E-mail ou mot de passe incorrect, ou compte désactivé." }, 401);
+  const passwordOk = user && user.status === "active" && user.membershipStatus === "active" &&
+    await verifyPassword(data.password, { password_hash: user.passwordHash, password_scheme: user.passwordScheme, password_salt: user.passwordSalt });
+  if (!passwordOk) {
+    const withinWindow = limit?.windowStartedAt && Date.now() - Date.parse(limit.windowStartedAt) < 15 * 60000;
+    const attempts = withinWindow ? Number(limit.failedAttempts || 0) + 1 : 1;
+    const windowStartedAt = withinWindow ? limit.windowStartedAt : timestamp;
+    const lockedUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null;
+    await env.DB.prepare("INSERT INTO workspace_login_limits(workspace_id,email_hash,window_started_at,failed_attempts,locked_until,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(workspace_id,email_hash) DO UPDATE SET window_started_at=excluded.window_started_at,failed_attempts=excluded.failed_attempts,locked_until=excluded.locked_until,updated_at=excluded.updated_at")
+      .bind(workspace.id, emailHash, windowStartedAt, attempts, lockedUntil, timestamp).run();
+    return json({ error: "E-mail ou mot de passe incorrect, ou compte désactivé." }, lockedUntil ? 429 : 401);
+  }
+  await env.DB.prepare("DELETE FROM workspace_login_limits WHERE workspace_id=? AND email_hash=?").bind(workspace.id, emailHash).run();
   await env.DB.prepare("UPDATE workspace_users SET last_login_at=? WHERE id=?").bind(now(), user.id).run();
   const session = await createSession(env, workspace.id, user.id, claims.install);
   return json({ ok: true, workspace: { id: workspace.id, name: workspace.name }, user: { id: user.id, email, displayName: user.displayName, role: user.role }, session });

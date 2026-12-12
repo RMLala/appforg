@@ -376,12 +376,14 @@ async function handle(req, env) {
     if (!validId(productId) || name.length < 2 || name.length > 80) return json({ error: "Identifiant (3–40 caractères A–Z, 0–9, _ ou -) et nom requis." }, 400);
     try {
       await env.DB.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?, 'active',?)").bind(productId, name, new Date().toISOString()).run();
+    } catch {
+      return json({ error: "Cet identifiant d’application existe déjà." }, 409);
+    }
+    try {
       // Provision an explicit default policy for every newly registered product.
       await env.DB.prepare("INSERT INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,0,1,10,0,?,'admin')").bind(productId, new Date().toISOString()).run();
-    } catch (err) {
-      const exists = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=?").bind(productId).first().catch(() => null);
-      if (exists) return json({ error: "La création du produit ou de sa politique Cloud a échoué. Vérifiez les migrations D1 avant de réessayer." }, 500);
-      return json({ error: "Cet identifiant d’application existe déjà." }, 409);
+    } catch {
+      return json({ error: "Produit créé, mais politique Cloud indisponible. Vérifiez les migrations D1 avant toute activation." }, 500);
     }
     return json({ ok: true, productId, name }, 201);
   }

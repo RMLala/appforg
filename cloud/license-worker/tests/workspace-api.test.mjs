@@ -103,6 +103,16 @@ test('workspace API supports one shared licence, named users and shared revision
     const ownerData = await bootstrap.json();
     assert.equal(ownerData.user.role, 'owner');
 
+    // The same organization licence may authorize a second device, subject to its device cap.
+    const secondInstallationId = 'test-installation-device-0002';
+    const secondInstallationHash = await sha256(secondInstallationId);
+    db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
+      .run(licenseId, secondInstallationHash, timestamp, timestamp);
+    const secondCloudToken = await signedCloudToken(pair.privateKey, {
+      v: 1, kind: 'cloud', scope: 'license', product: productId, access: licenseId,
+      install: secondInstallationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
+    });
+
     const invitationResponse = await handleWorkspace(
       request('/v1/workspace/invitations', 'POST', {
         email: 'member@example.test',
@@ -136,6 +146,25 @@ test('workspace API supports one shared licence, named users and shared revision
     );
     assert.equal(login.status, 200);
     const memberData = await login.json();
+
+    // A distinct named user can authenticate on the second activated device using the same licence.
+    const secondDeviceLogin = await handleWorkspace(
+      request('/v1/workspace/login', 'POST', {
+        email: 'member@example.test',
+        password: 'Another-Strong-Workspace-2026'
+      }, secondCloudToken),
+      env,
+      new URL('https://worker.test/v1/workspace/login')
+    );
+    assert.equal(secondDeviceLogin.status, 200);
+    const secondDeviceMember = await secondDeviceLogin.json();
+    assert.equal(secondDeviceMember.user.id, memberData.user.id);
+    const secondDeviceMe = await handleWorkspace(
+      request('/v1/workspace/me', 'GET', undefined, secondDeviceMember.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/me')
+    );
+    assert.equal(secondDeviceMe.status, 200);
 
     const write = await handleWorkspace(
       request('/v1/workspace/snapshot?resource=accounts', 'PUT', {

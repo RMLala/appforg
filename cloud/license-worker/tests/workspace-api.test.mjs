@@ -254,6 +254,24 @@ test('workspace API supports one shared licence, named users and shared revision
     assert.equal(revokedSession.status, 401);
 
     // A second organization with its own licence must never see CPV workspace snapshots.
+    const suspendedWorkspaceInvite = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', { email: 'suspended@example.test', role: 'viewer' }, ownerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/invitations')
+    );
+    assert.equal(suspendedWorkspaceInvite.status, 201);
+    const suspendedInviteData = await suspendedWorkspaceInvite.json();
+    db.prepare("UPDATE workspaces SET status='suspended' WHERE id=?").run(ownerData.workspace.id);
+    const deniedSuspendedAccept = await handleWorkspace(
+      request('/v1/workspace/invitations/accept', 'POST', {
+        invitationToken: suspendedInviteData.invitation.invitationToken,
+        displayName: 'Compte suspendu',
+        password: 'Suspended-Strong-Workspace-2026'
+      }),
+      env, new URL('https://worker.test/v1/workspace/invitations/accept')
+    );
+    assert.equal(deniedSuspendedAccept.status, 403);
+    db.prepare("UPDATE workspaces SET status='active' WHERE id=?").run(ownerData.workspace.id);
+
     const secondProductId = 'OTHER-TEST';
     const secondLicenseId = 'license-other-workspace';
     const secondInstallationHash = await sha256('other-installation-device-0002');

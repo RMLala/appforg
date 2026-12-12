@@ -217,11 +217,12 @@ async function acceptInvitation(req, env) {
     return json({ error: "Invitation, nom et mot de passe valide requis." }, 400);
   const invitation = await env.DB.prepare(`
     SELECT i.id,i.workspace_id AS workspaceId,i.email_normalized AS email,i.role,i.expires_at AS expiresAt,
-      w.product_id AS productId,w.license_id AS licenseId
+      w.product_id AS productId,w.license_id AS licenseId,w.status AS workspaceStatus
     FROM workspace_invitations i JOIN workspaces w ON w.id=i.workspace_id
     WHERE i.token_hash=? AND i.status='pending'
   `).bind(await sha256(invitationToken)).first();
   if (!invitation || Date.parse(invitation.expiresAt) <= Date.now()) return json({ error: "Invitation invalide ou expirée." }, 410);
+  if (invitation.workspaceStatus !== "active") return json({ error: "Cet espace de travail est suspendu." }, 403);
   const product = await env.DB.prepare(`
     SELECT l.status AS licenseStatus,l.paid_confirmed AS paidConfirmed,l.expires_at AS licenseExpires,
       l.cloud_enabled AS licenseCloudEnabled,p.status AS productStatus,

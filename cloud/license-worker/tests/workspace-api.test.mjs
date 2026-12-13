@@ -103,6 +103,16 @@ test('workspace API supports one shared licence, named users and shared revision
     const ownerData = await bootstrap.json();
     assert.equal(ownerData.user.role, 'owner');
 
+    // The same organization licence may authorize a second device, subject to its device cap.
+    const secondInstallationId = 'test-installation-device-0002';
+    const sharedSecondInstallationHash = await sha256(secondInstallationId);
+    db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
+      .run(licenseId, sharedSecondInstallationHash, timestamp, timestamp);
+    const secondCloudToken = await signedCloudToken(pair.privateKey, {
+      v: 1, kind: 'cloud', scope: 'license', product: productId, access: licenseId,
+      install: sharedSecondInstallationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
+    });
+
     const invitationResponse = await handleWorkspace(
       request('/v1/workspace/invitations', 'POST', {
         email: 'member@example.test',
@@ -136,6 +146,25 @@ test('workspace API supports one shared licence, named users and shared revision
     );
     assert.equal(login.status, 200);
     const memberData = await login.json();
+
+    // A distinct named user can authenticate on the second activated device using the same licence.
+    const secondDeviceLogin = await handleWorkspace(
+      request('/v1/workspace/login', 'POST', {
+        email: 'member@example.test',
+        password: 'Another-Strong-Workspace-2026'
+      }, secondCloudToken),
+      env,
+      new URL('https://worker.test/v1/workspace/login')
+    );
+    assert.equal(secondDeviceLogin.status, 200);
+    const secondDeviceMember = await secondDeviceLogin.json();
+    assert.equal(secondDeviceMember.user.id, memberData.user.id);
+    const secondDeviceMe = await handleWorkspace(
+      request('/v1/workspace/me', 'GET', undefined, secondDeviceMember.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/me')
+    );
+    assert.equal(secondDeviceMe.status, 200);
 
     const write = await handleWorkspace(
       request('/v1/workspace/snapshot?resource=accounts', 'PUT', {
@@ -308,18 +337,18 @@ test('workspace API supports one shared licence, named users and shared revision
 
     const secondProductId = 'OTHER-TEST';
     const secondLicenseId = 'license-other-workspace';
-    const secondInstallationHash = await sha256('other-installation-device-0002');
+    const otherInstallationHash = await sha256('other-installation-device-0002');
     db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
       .run(secondProductId, 'Other test', 'active', timestamp);
     db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY-2',?,1)")
       .run(secondLicenseId, secondProductId, 'Other synthetic customer', '', 'test-only-code-hash-2', timestamp);
     db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
-      .run(secondLicenseId, secondInstallationHash, timestamp, timestamp);
+      .run(secondLicenseId, otherInstallationHash, timestamp, timestamp);
     db.prepare("INSERT INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,1,2,5,1,?,'test')")
       .run(secondProductId, timestamp);
-    const secondCloudToken = await signedCloudToken(pair.privateKey, {
+    const otherProductCloudToken = await signedCloudToken(pair.privateKey, {
       v: 1, kind: 'cloud', scope: 'license', product: secondProductId, access: secondLicenseId,
-      install: secondInstallationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
+      install: otherInstallationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
     });
     const secondBootstrap = await handleWorkspace(
       request('/v1/workspace/bootstrap', 'POST', {
@@ -327,7 +356,7 @@ test('workspace API supports one shared licence, named users and shared revision
         ownerName: 'Autre propriétaire',
         email: 'owner@other.example.test',
         password: 'Other-Strong-Workspace-2026'
-      }, secondCloudToken),
+      }, otherProductCloudToken),
       env,
       new URL('https://worker.test/v1/workspace/bootstrap')
     );

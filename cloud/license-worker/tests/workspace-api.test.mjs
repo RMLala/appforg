@@ -276,13 +276,13 @@ test('workspace API supports one shared licence, named users and shared revision
     );
     assert.equal(viewerAudit.status, 403);
     const viewerInvite = await handleWorkspace(
-      request('/v1/workspace/invitations', 'POST', { email: 'blocked@example.test', role: 'viewer' }, viewerData.session.token),
+      request('/v1/workspace/invitations', 'POST', { role: 'viewer' }, viewerData.session.token),
       env, new URL('https://worker.test/v1/workspace/invitations')
     );
     assert.equal(viewerInvite.status, 403);
 
     const quotaInvitation = await handleWorkspace(
-      request('/v1/workspace/invitations', 'POST', { email: 'fourth@example.test', role: 'viewer' }, ownerData.session.token),
+      request('/v1/workspace/invitations', 'POST', { role: 'viewer' }, ownerData.session.token),
       env, new URL('https://worker.test/v1/workspace/invitations')
     );
     assert.equal(quotaInvitation.status, 409);
@@ -328,7 +328,7 @@ test('workspace API supports one shared licence, named users and shared revision
 
     // A second organization with its own licence must never see CPV workspace snapshots.
     const suspendedWorkspaceInvite = await handleWorkspace(
-      request('/v1/workspace/invitations', 'POST', { email: 'suspended@example.test', role: 'viewer' }, ownerData.session.token),
+      request('/v1/workspace/invitations', 'POST', { role: 'viewer' }, ownerData.session.token),
       env, new URL('https://worker.test/v1/workspace/invitations')
     );
     assert.equal(suspendedWorkspaceInvite.status, 201);

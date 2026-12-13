@@ -338,6 +338,7 @@ test('workspace API supports one shared licence, named users and shared revision
       request('/v1/workspace/invitations/accept', 'POST', {
         invitationToken: suspendedInviteData.invitation.invitationToken,
         displayName: 'Compte suspendu',
+        username: 'suspended1',
         password: 'Suspended-Strong-Workspace-2026'
       }),
       env, new URL('https://worker.test/v1/workspace/invitations/accept')

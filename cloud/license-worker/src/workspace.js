@@ -83,7 +83,7 @@ async function sessionContext(env, token) {
     SELECT s.id AS sessionId, s.workspace_id AS workspaceId, s.user_id AS userId,
       s.installation_hash AS installationHash, w.product_id AS productId,
       w.license_id AS licenseId, w.status AS workspaceStatus,
-      u.email_normalized AS email, u.display_name AS displayName, u.status AS userStatus,
+      u.email_normalized AS username, u.display_name AS displayName, u.status AS userStatus,
       m.role AS role, m.status AS membershipStatus,
       l.status AS licenseStatus, l.paid_confirmed AS paidConfirmed,
       l.expires_at AS licenseExpires, l.cloud_enabled AS licenseCloudEnabled,
@@ -217,7 +217,7 @@ async function acceptInvitation(req, env) {
       String(data.displayName || "").trim().length < 2 || String(data.displayName || "").trim().length > 100)
     return json({ error: "Invitation, identifiant valide, nom et mot de passe requis." }, 400);
   const invitation = await env.DB.prepare(`
-    SELECT i.id,i.workspace_id AS workspaceId,i.email_normalized AS email,i.role,i.expires_at AS expiresAt,
+    SELECT i.id,i.workspace_id AS workspaceId,i.role,i.expires_at AS expiresAt,
       w.product_id AS productId,w.license_id AS licenseId,w.status AS workspaceStatus
     FROM workspace_invitations i JOIN workspaces w ON w.id=i.workspace_id
     WHERE i.token_hash=? AND i.status='pending'
@@ -420,7 +420,7 @@ async function workspaceRoute(req, env, url, path) {
   const ctx = await sessionFromRequest(req, env);
   if (!ctx) return json({ error: "Session utilisateur invalide, expirée ou révoquée." }, 401);
   if (path === "/v1/workspace/me" && req.method === "GET") {
-    return json({ workspace: { id: ctx.workspaceId, productId: ctx.productId }, user: { id: ctx.userId, username: ctx.email, displayName: ctx.displayName, role: ctx.role } });
+    return json({ workspace: { id: ctx.workspaceId, productId: ctx.productId }, user: { id: ctx.userId, username: ctx.username, displayName: ctx.displayName, role: ctx.role } });
   }
   if (path === "/v1/workspace/logout" && req.method === "POST") {
     await env.DB.prepare("UPDATE workspace_sessions SET revoked_at=? WHERE id=?").bind(now(), ctx.sessionId).run();

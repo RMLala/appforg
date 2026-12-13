@@ -225,7 +225,7 @@ async function login(req, env) {
     const lockedUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null;
     await env.DB.prepare("INSERT INTO workspace_login_limits(workspace_id,email_hash,window_started_at,failed_attempts,locked_until,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(workspace_id,email_hash) DO UPDATE SET window_started_at=excluded.window_started_at,failed_attempts=excluded.failed_attempts,locked_until=excluded.locked_until,updated_at=excluded.updated_at")
       .bind(workspace.id, usernameHash, windowStartedAt, attempts, lockedUntil, timestamp).run();
-    return json({ error: "E-mail ou mot de passe incorrect, ou compte désactivé." }, lockedUntil ? 429 : 401);
+    return json({ error: "Nom d’utilisateur ou mot de passe incorrect, ou compte désactivé." }, lockedUntil ? 429 : 401);
   }
   await env.DB.prepare("DELETE FROM workspace_login_limits WHERE workspace_id=? AND email_hash=?").bind(workspace.id, usernameHash).run();
   await env.DB.prepare("UPDATE workspace_users SET last_login_at=? WHERE id=?").bind(now(), user.id).run();
@@ -281,9 +281,12 @@ async function acceptInvitation(req, env) {
         JOIN licenses l ON l.id=w.license_id AND l.product_id=w.product_id
         JOIN product_cloud_policies cp ON cp.product_id=w.product_id
         WHERE w.id=? AND w.status='active'
+          AND NOT EXISTS (SELECT 1 FROM workspace_users u WHERE u.workspace_id=w.id AND u.email_normalized=?)
+          AND EXISTS (SELECT 1 FROM workspace_invitations i WHERE i.id=? AND i.workspace_id=w.id
+            AND i.token_hash=? AND i.status='pending' AND i.expires_at>?)
           AND (EXISTS (SELECT 1 FROM activations a WHERE a.license_id=w.license_id AND a.installation_hash=?)
             OR (SELECT COUNT(*) FROM activations a WHERE a.license_id=w.license_id) < MIN(l.max_devices,cp.max_devices))
-      `).bind(installationHash, timestamp, timestamp, invitation.workspaceId, installationHash),
+      `).bind(installationHash, timestamp, timestamp, invitation.workspaceId, username, invitation.id, invitationHash, timestamp, installationHash),
       env.DB.prepare(`
         INSERT INTO workspace_users(id,workspace_id,email_normalized,display_name,password_hash,password_scheme,password_salt,status,created_at)
         SELECT ?,i.workspace_id,?,?,?,?,?, 'active',?

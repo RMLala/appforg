@@ -169,12 +169,36 @@ async function bootstrap(req, env) {
 async function login(req, env) {
   const data = await readJson(req);
   if (!data) return json({ error: "JSON invalide." }, 400);
-  const claims = await verifyCloudToken(env, (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, ""));
-  if (!claims) return json({ error: "Jeton Cloud de licence invalide ou expiré." }, 401);
-  const rights = await licenseContext(env, claims);
-  if (!rights) return json({ error: "La licence ne permet pas la collaboration." }, 403);
-  const workspace = await env.DB.prepare("SELECT id,name FROM workspaces WHERE product_id=? AND license_id=? AND status='active'")
-    .bind(rights.productId, rights.licenseId).first();
+  const authToken = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+  const claims = await verifyCloudToken(env, authToken);
+  let workspace, installationHash;
+  if (claims) {
+    const rights = await licenseContext(env, claims);
+    if (!rights) return json({ error: "La licence ne permet pas la collaboration." }, 403);
+    workspace = await env.DB.prepare("SELECT id,name FROM workspaces WHERE product_id=? AND license_id=? AND status='active'")
+      .bind(rights.productId, rights.licenseId).first();
+    installationHash = claims.install;
+  } else {
+    const workspaceId = String(data.workspaceId || "").trim();
+    const installationId = String(data.installationId || "").trim();
+    if (!/^[A-Za-z0-9-]{16,120}$/.test(installationId) || !/^[A-Za-z0-9-]{1,80}$/.test(workspaceId))
+      return json({ error: "Espace ou appareil non reconnu. Rejoignez d’abord l’organisation avec une invitation." }, 400);
+    installationHash = await sha256(installationId);
+    workspace = await env.DB.prepare(`
+      SELECT w.id,w.name,w.license_id AS licenseId
+      FROM workspaces w
+      JOIN licenses l ON l.id=w.license_id AND l.product_id=w.product_id
+      JOIN products p ON p.product_id=w.product_id
+      JOIN product_cloud_policies cp ON cp.product_id=w.product_id
+      WHERE w.id=? AND w.status='active' AND l.status='active' AND l.paid_confirmed=1
+        AND l.cloud_enabled=1 AND (l.expires_at IS NULL OR l.expires_at>?)
+        AND p.status='active' AND cp.cloud_enabled=1 AND cp.collaboration_enabled=1 AND cp.workspace_enabled=1
+    `).bind(workspaceId, now()).first();
+    if (!workspace) return json({ error: "Espace introuvable ou droits de licence inactifs." }, 403);
+    const activation = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?")
+      .bind(workspace.licenseId, installationHash).first();
+    if (!activation) return json({ error: "Cet appareil n’a pas été autorisé par une invitation de l’organisation." }, 403);
+  }
   if (!workspace) return json({ error: "Aucun espace partagé n’est encore initialisé." }, 404);
   const username = normalizeUsername(data.username);
   if (!validUsername(username) || typeof data.password !== "string" || data.password.length > 128)
@@ -205,20 +229,22 @@ async function login(req, env) {
   }
   await env.DB.prepare("DELETE FROM workspace_login_limits WHERE workspace_id=? AND email_hash=?").bind(workspace.id, usernameHash).run();
   await env.DB.prepare("UPDATE workspace_users SET last_login_at=? WHERE id=?").bind(now(), user.id).run();
-  const session = await createSession(env, workspace.id, user.id, claims.install);
+  const session = await createSession(env, workspace.id, user.id, installationHash);
   return json({ ok: true, workspace: { id: workspace.id, name: workspace.name }, user: { id: user.id, username, displayName: user.displayName, role: user.role }, session });
 }
 async function acceptInvitation(req, env) {
   const data = await readJson(req);
   if (!data) return json({ error: "JSON invalide." }, 400);
   const invitationToken = String(data.invitationToken || "");
+  const installationId = String(data.installationId || "").trim();
   const username = normalizeUsername(data.username);
-  if (invitationToken.length < 32 || invitationToken.length > 256 || !validUsername(username) || !validPassword(data.password) ||
+  if (invitationToken.length < 32 || invitationToken.length > 256 || !/^[A-Za-z0-9-]{16,120}$/.test(installationId) ||
+      !validUsername(username) || !validPassword(data.password) ||
       String(data.displayName || "").trim().length < 2 || String(data.displayName || "").trim().length > 100)
-    return json({ error: "Invitation, identifiant valide, nom et mot de passe requis." }, 400);
+    return json({ error: "Invitation, appareil, identifiant valide, nom et mot de passe requis." }, 400);
   const invitation = await env.DB.prepare(`
     SELECT i.id,i.workspace_id AS workspaceId,i.role,i.expires_at AS expiresAt,
-      w.product_id AS productId,w.license_id AS licenseId,w.status AS workspaceStatus
+      w.product_id AS productId,w.license_id AS licenseId,w.name AS workspaceName,w.status AS workspaceStatus
     FROM workspace_invitations i JOIN workspaces w ON w.id=i.workspace_id
     WHERE i.token_hash=? AND i.status='pending'
   `).bind(await sha256(invitationToken)).first();
@@ -228,7 +254,8 @@ async function acceptInvitation(req, env) {
     SELECT l.status AS licenseStatus,l.paid_confirmed AS paidConfirmed,l.expires_at AS licenseExpires,
       l.cloud_enabled AS licenseCloudEnabled,p.status AS productStatus,
       cp.cloud_enabled AS policyCloudEnabled,cp.collaboration_enabled AS collaborationEnabled,
-      cp.workspace_enabled AS workspaceEnabled,cp.max_users AS maxUsers
+      cp.workspace_enabled AS workspaceEnabled,cp.max_users AS maxUsers,
+      l.max_devices AS licenseMaxDevices,cp.max_devices AS policyMaxDevices
     FROM licenses l JOIN products p ON p.product_id=l.product_id
     JOIN product_cloud_policies cp ON cp.product_id=l.product_id
     WHERE l.id=? AND l.product_id=?
@@ -239,13 +266,24 @@ async function acceptInvitation(req, env) {
       (product.licenseExpires && Date.parse(product.licenseExpires) <= Date.now()))
     return json({ error: "Licence ou droits de collaboration inactifs." }, 403);
   const userId = uuid(), timestamp = now(), passwordData = await hashPassword(data.password);
-  const invitationHash = await sha256(invitationToken);
+  const invitationHash = await sha256(invitationToken), installationHash = await sha256(installationId);
+  const sessionToken = randomToken(40), sessionExpiresAt = new Date(Date.now() + 30 * 86400000).toISOString();
+  const sessionId = uuid(), sessionTokenHash = await sha256(sessionToken);
   let accepted;
   try {
-    // Seat validation and user creation happen in the same atomic D1 batch.
-    // Pending invitations already reserve seats; accepting one must not increase
-    // the total (active users + unexpired pending invitations).
+    // Device authorization, seat reservation, user creation and session issuance
+    // are committed together. Invitees never need the organisation licence code.
     accepted = await env.DB.batch([
+      env.DB.prepare(`
+        INSERT OR IGNORE INTO activations(license_id,installation_hash,activated_at,last_seen)
+        SELECT w.license_id,?,?,?
+        FROM workspaces w
+        JOIN licenses l ON l.id=w.license_id AND l.product_id=w.product_id
+        JOIN product_cloud_policies cp ON cp.product_id=w.product_id
+        WHERE w.id=? AND w.status='active'
+          AND (EXISTS (SELECT 1 FROM activations a WHERE a.license_id=w.license_id AND a.installation_hash=?)
+            OR (SELECT COUNT(*) FROM activations a WHERE a.license_id=w.license_id) < MIN(l.max_devices,cp.max_devices))
+      `).bind(installationHash, timestamp, timestamp, invitation.workspaceId, installationHash),
       env.DB.prepare(`
         INSERT INTO workspace_users(id,workspace_id,email_normalized,display_name,password_hash,password_scheme,password_salt,status,created_at)
         SELECT ?,i.workspace_id,?,?,?,?,?, 'active',?
@@ -259,12 +297,13 @@ async function acceptInvitation(req, env) {
           AND l.cloud_enabled=1 AND p.status='active' AND cp.cloud_enabled=1
           AND cp.collaboration_enabled=1 AND cp.workspace_enabled=1
           AND (l.expires_at IS NULL OR l.expires_at>?)
+          AND EXISTS (SELECT 1 FROM activations a WHERE a.license_id=w.license_id AND a.installation_hash=?)
           AND (
             (SELECT COUNT(*) FROM workspace_users WHERE workspace_id=i.workspace_id AND status IN ('active','invited')) +
             (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id=i.workspace_id AND status='pending' AND expires_at>?)
           ) <= cp.max_users
       `).bind(userId, username, String(data.displayName).trim(), passwordData.hash, passwordData.scheme, passwordData.salt, timestamp,
-        invitation.id, invitationHash, timestamp, timestamp, timestamp),
+        invitation.id, invitationHash, timestamp, timestamp, installationHash, timestamp),
       env.DB.prepare(`
         INSERT INTO workspace_memberships(workspace_id,user_id,role,status,created_at,updated_at)
         SELECT i.workspace_id,?,i.role,'active',?,?
@@ -281,12 +320,25 @@ async function acceptInvitation(req, env) {
         INSERT INTO workspace_audit_log(id,workspace_id,actor_user_id,action,entity_type,entity_id,metadata_json,created_at)
         SELECT ?,?,?,'invitation.accepted','user',?,?,?
         WHERE EXISTS (SELECT 1 FROM workspace_users WHERE id=? AND workspace_id=?)
-      `).bind(uuid(), invitation.workspaceId, userId, userId, JSON.stringify({ username, role: invitation.role }), timestamp, userId, invitation.workspaceId)
+      `).bind(uuid(), invitation.workspaceId, userId, userId, JSON.stringify({ username, role: invitation.role, installationHash }), timestamp, userId, invitation.workspaceId),
+      env.DB.prepare(`
+        INSERT INTO workspace_sessions(id,workspace_id,user_id,installation_hash,token_hash,created_at,expires_at,last_seen_at)
+        SELECT ?,?,?,?,?,?,?,?
+        WHERE EXISTS (SELECT 1 FROM workspace_memberships WHERE workspace_id=? AND user_id=? AND status='active')
+          AND EXISTS (SELECT 1 FROM activations WHERE license_id=? AND installation_hash=?)
+      `).bind(sessionId, invitation.workspaceId, userId, installationHash, sessionTokenHash, timestamp, sessionExpiresAt, timestamp,
+        invitation.workspaceId, userId, invitation.licenseId, installationHash)
     ]);
-  } catch { return json({ error: "Invitation déjà utilisée, compte existant ou siège indisponible." }, 409); }
-  if (!(accepted?.[0]?.meta?.changes > 0) || !(accepted?.[1]?.meta?.changes > 0) || !(accepted?.[2]?.meta?.changes > 0))
-    return json({ error: "Invitation déjà utilisée ou nombre maximal d’utilisateurs atteint." }, 409);
-  return json({ ok: true, workspaceId: invitation.workspaceId, user: { id: userId, username, displayName: String(data.displayName).trim(), role: invitation.role } }, 201);
+  } catch { return json({ error: "Invitation déjà utilisée, compte existant ou siège/appareil indisponible." }, 409); }
+  if (!(accepted?.[1]?.meta?.changes > 0) || !(accepted?.[2]?.meta?.changes > 0) ||
+      !(accepted?.[3]?.meta?.changes > 0) || !(accepted?.[5]?.meta?.changes > 0))
+    return json({ error: "Invitation déjà utilisée, nombre maximal d’utilisateurs ou d’appareils atteint." }, 409);
+  return json({
+    ok: true,
+    workspace: { id: invitation.workspaceId, name: invitation.workspaceName },
+    user: { id: userId, username, displayName: String(data.displayName).trim(), role: invitation.role },
+    session: { token: sessionToken, expiresAt: sessionExpiresAt }
+  }, 201);
 }
 async function createInvitation(req, env, ctx) {
   if (ctx.role !== "owner") return json({ error: "Droits du propriétaire requis." }, 403);

@@ -19,7 +19,7 @@ const validProduct = value => typeof value === "string" && /^[A-Z0-9_-]{3,40}$/.
 const validUsername = value => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(value);
 const normalizeUsername = value => String(value || "").trim().toLowerCase();
 const validPassword = value => typeof value === "string" && value.length >= 12 && value.length <= 128;
-const roles = new Set(["owner", "admin", "manager", "editor", "viewer"]);
+const roles = new Set(["owner", "editor", "viewer"]);
 
 async function readJson(req) {
   try { return await req.json(); } catch { return null; }
@@ -321,7 +321,7 @@ async function createInvitation(req, env, ctx) {
   return json({ ok: true, invitation: { id: invitationId, role, expiresAt, invitationToken, delivery: ["copy_code", "qr_code"] } }, 201);
 }
 async function manageUsers(req, env, ctx, url, path) {
-  if (!["owner", "admin"].includes(ctx.role)) return json({ error: "Droits administrateur requis." }, 403);
+  if (ctx.role !== "owner") return json({ error: "Droits du propriétaire requis." }, 403);
   if (path === "/v1/workspace/users" && req.method === "GET") {
     const rows = await env.DB.prepare(`
       SELECT u.id,u.email_normalized AS username,u.display_name AS displayName,
@@ -370,7 +370,7 @@ async function manageUsers(req, env, ctx, url, path) {
   return json({ ok: true, user: { id: targetId, role: nextRole, status: nextStatus }, sessionsRevoked: true });
 }
 async function listAudit(req, env, ctx, url) {
-  if (!["owner", "admin"].includes(ctx.role)) return json({ error: "Droits administrateur requis." }, 403);
+  if (ctx.role !== "owner") return json({ error: "Droits du propriétaire requis." }, 403);
   const rawLimit = Number(url.searchParams.get("limit") || 50);
   const limit = Number.isInteger(rawLimit) ? Math.max(1, Math.min(rawLimit, 100)) : 50;
   const rows = await env.DB.prepare(`

@@ -16,8 +16,8 @@ const unb64u = value => Uint8Array.from(atob(value.replace(/-/g, "+").replace(/_
 const randomToken = (bytes = 32) => b64u(crypto.getRandomValues(new Uint8Array(bytes)));
 const sha256 = async value => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))), x => x.toString(16).padStart(2, "0")).join("");
 const validProduct = value => typeof value === "string" && /^[A-Z0-9_-]{3,40}$/.test(value);
-const validEmail = value => typeof value === "string" && value.length <= 160 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-const normalizeEmail = value => String(value || "").trim().toLowerCase();
+const validUsername = value => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/.test(value);
+const normalizeUsername = value => String(value || "").trim().toLowerCase();
 const validPassword = value => typeof value === "string" && value.length >= 12 && value.length <= 128;
 const roles = new Set(["owner", "admin", "manager", "editor", "viewer"]);
 
@@ -139,11 +139,11 @@ async function bootstrap(req, env) {
   if (!rights) return json({ error: "La licence ne permet pas la collaboration ou l’espace partagé." }, 403);
   const workspaceName = String(data.workspaceName || "").trim();
   const displayName = String(data.ownerName || "").trim();
-  const email = normalizeEmail(data.email);
+  const username = normalizeUsername(data.username);
   const password = data.password;
   if (workspaceName.length < 2 || workspaceName.length > 100 || displayName.length < 2 ||
-      displayName.length > 100 || !validEmail(email) || !validPassword(password))
-    return json({ error: "Nom d’espace, nom du responsable, e-mail valide et mot de passe de 12 à 128 caractères requis." }, 400);
+      displayName.length > 100 || !validUsername(username) || !validPassword(password))
+    return json({ error: "Nom d’espace, nom du propriétaire, identifiant de 3 à 32 caractères et mot de passe de 12 à 128 caractères requis." }, 400);
   const existing = await env.DB.prepare("SELECT id FROM workspaces WHERE product_id=? AND license_id=?")
     .bind(rights.productId, rights.licenseId).first();
   if (existing) return json({ error: "Un espace existe déjà pour cette licence. Connectez-vous avec un compte utilisateur." }, 409);
@@ -154,7 +154,7 @@ async function bootstrap(req, env) {
       env.DB.prepare("INSERT INTO workspaces(id,product_id,license_id,name,status,created_at,updated_at) VALUES(?,?,?,?,'active',?,?)")
         .bind(workspaceId, rights.productId, rights.licenseId, workspaceName, timestamp, timestamp),
       env.DB.prepare("INSERT INTO workspace_users(id,workspace_id,email_normalized,display_name,password_hash,password_scheme,password_salt,status,created_at) VALUES(?,?,?,?,?,? ,?,'active',?)")
-        .bind(userId, workspaceId, email, displayName, passwordData.hash, passwordData.scheme, passwordData.salt, timestamp),
+        .bind(userId, workspaceId, username, displayName, passwordData.hash, passwordData.scheme, passwordData.salt, timestamp),
       env.DB.prepare("INSERT INTO workspace_memberships(workspace_id,user_id,role,status,created_at,updated_at) VALUES(?,?,'owner','active',?,?)")
         .bind(workspaceId, userId, timestamp, timestamp),
       env.DB.prepare("INSERT INTO workspace_audit_log(id,workspace_id,actor_user_id,action,entity_type,entity_id,metadata_json,created_at) VALUES(?,?,?,'workspace.created','workspace',?,'{}',?)")
@@ -164,7 +164,7 @@ async function bootstrap(req, env) {
     return json({ error: "Création impossible : un espace ou un compte existe déjà pour cette licence." }, 409);
   }
   const session = await createSession(env, workspaceId, userId, claims.install);
-  return json({ ok: true, workspace: { id: workspaceId, name: workspaceName }, user: { id: userId, email, displayName, role: "owner" }, session }, 201);
+  return json({ ok: true, workspace: { id: workspaceId, name: workspaceName }, user: { id: userId, username, displayName, role: "owner" }, session }, 201);
 }
 async function login(req, env) {
   const data = await readJson(req);
@@ -176,12 +176,12 @@ async function login(req, env) {
   const workspace = await env.DB.prepare("SELECT id,name FROM workspaces WHERE product_id=? AND license_id=? AND status='active'")
     .bind(rights.productId, rights.licenseId).first();
   if (!workspace) return json({ error: "Aucun espace partagé n’est encore initialisé." }, 404);
-  const email = normalizeEmail(data.email);
-  if (!validEmail(email) || typeof data.password !== "string" || data.password.length > 128)
-    return json({ error: "Identifiants invalides." }, 400);
-  const emailHash = await sha256(email), timestamp = now();
+  const username = normalizeUsername(data.username);
+  if (!validUsername(username) || typeof data.password !== "string" || data.password.length > 128)
+    return json({ error: "Identifiant ou mot de passe invalide." }, 400);
+  const usernameHash = await sha256(username), timestamp = now();
   const limit = await env.DB.prepare("SELECT failed_attempts AS failedAttempts,window_started_at AS windowStartedAt,locked_until AS lockedUntil FROM workspace_login_limits WHERE workspace_id=? AND email_hash=?")
-    .bind(workspace.id, emailHash).first();
+    .bind(workspace.id, usernameHash).first();
   if (limit?.lockedUntil && Date.parse(limit.lockedUntil) > Date.now())
     return json({ error: "Trop de tentatives. Réessayez dans 15 minutes." }, 429);
   const user = await env.DB.prepare(`
@@ -191,7 +191,7 @@ async function login(req, env) {
     FROM workspace_users u JOIN workspace_memberships m
       ON m.workspace_id=u.workspace_id AND m.user_id=u.id
     WHERE u.workspace_id=? AND u.email_normalized=?
-  `).bind(workspace.id, email).first();
+  `).bind(workspace.id, username).first();
   const passwordOk = user && user.status === "active" && user.membershipStatus === "active" &&
     await verifyPassword(data.password, { password_hash: user.passwordHash, password_scheme: user.passwordScheme, password_salt: user.passwordSalt });
   if (!passwordOk) {
@@ -200,21 +200,22 @@ async function login(req, env) {
     const windowStartedAt = withinWindow ? limit.windowStartedAt : timestamp;
     const lockedUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60000).toISOString() : null;
     await env.DB.prepare("INSERT INTO workspace_login_limits(workspace_id,email_hash,window_started_at,failed_attempts,locked_until,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(workspace_id,email_hash) DO UPDATE SET window_started_at=excluded.window_started_at,failed_attempts=excluded.failed_attempts,locked_until=excluded.locked_until,updated_at=excluded.updated_at")
-      .bind(workspace.id, emailHash, windowStartedAt, attempts, lockedUntil, timestamp).run();
+      .bind(workspace.id, usernameHash, windowStartedAt, attempts, lockedUntil, timestamp).run();
     return json({ error: "E-mail ou mot de passe incorrect, ou compte désactivé." }, lockedUntil ? 429 : 401);
   }
-  await env.DB.prepare("DELETE FROM workspace_login_limits WHERE workspace_id=? AND email_hash=?").bind(workspace.id, emailHash).run();
+  await env.DB.prepare("DELETE FROM workspace_login_limits WHERE workspace_id=? AND email_hash=?").bind(workspace.id, usernameHash).run();
   await env.DB.prepare("UPDATE workspace_users SET last_login_at=? WHERE id=?").bind(now(), user.id).run();
   const session = await createSession(env, workspace.id, user.id, claims.install);
-  return json({ ok: true, workspace: { id: workspace.id, name: workspace.name }, user: { id: user.id, email, displayName: user.displayName, role: user.role }, session });
+  return json({ ok: true, workspace: { id: workspace.id, name: workspace.name }, user: { id: user.id, username, displayName: user.displayName, role: user.role }, session });
 }
 async function acceptInvitation(req, env) {
   const data = await readJson(req);
   if (!data) return json({ error: "JSON invalide." }, 400);
   const invitationToken = String(data.invitationToken || "");
-  if (invitationToken.length < 32 || invitationToken.length > 256 || !validPassword(data.password) ||
+  const username = normalizeUsername(data.username);
+  if (invitationToken.length < 32 || invitationToken.length > 256 || !validUsername(username) || !validPassword(data.password) ||
       String(data.displayName || "").trim().length < 2 || String(data.displayName || "").trim().length > 100)
-    return json({ error: "Invitation, nom et mot de passe valide requis." }, 400);
+    return json({ error: "Invitation, identifiant valide, nom et mot de passe requis." }, 400);
   const invitation = await env.DB.prepare(`
     SELECT i.id,i.workspace_id AS workspaceId,i.email_normalized AS email,i.role,i.expires_at AS expiresAt,
       w.product_id AS productId,w.license_id AS licenseId,w.status AS workspaceStatus
@@ -247,7 +248,7 @@ async function acceptInvitation(req, env) {
     accepted = await env.DB.batch([
       env.DB.prepare(`
         INSERT INTO workspace_users(id,workspace_id,email_normalized,display_name,password_hash,password_scheme,password_salt,status,created_at)
-        SELECT ?,i.workspace_id,i.email_normalized,?,?,?,?, 'active',?
+        SELECT ?,i.workspace_id,?,?,?,?,?, 'active',?
         FROM workspace_invitations i
         JOIN workspaces w ON w.id=i.workspace_id
         JOIN licenses l ON l.id=w.license_id AND l.product_id=w.product_id
@@ -262,7 +263,7 @@ async function acceptInvitation(req, env) {
             (SELECT COUNT(*) FROM workspace_users WHERE workspace_id=i.workspace_id AND status IN ('active','invited')) +
             (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id=i.workspace_id AND status='pending' AND expires_at>?)
           ) <= cp.max_users
-      `).bind(userId, String(data.displayName).trim(), passwordData.hash, passwordData.scheme, passwordData.salt, timestamp,
+      `).bind(userId, username, String(data.displayName).trim(), passwordData.hash, passwordData.scheme, passwordData.salt, timestamp,
         invitation.id, invitationHash, timestamp, timestamp, timestamp),
       env.DB.prepare(`
         INSERT INTO workspace_memberships(workspace_id,user_id,role,status,created_at,updated_at)
@@ -280,30 +281,25 @@ async function acceptInvitation(req, env) {
         INSERT INTO workspace_audit_log(id,workspace_id,actor_user_id,action,entity_type,entity_id,metadata_json,created_at)
         SELECT ?,?,?,'invitation.accepted','user',?,?,?
         WHERE EXISTS (SELECT 1 FROM workspace_users WHERE id=? AND workspace_id=?)
-      `).bind(uuid(), invitation.workspaceId, userId, userId, JSON.stringify({ email: invitation.email, role: invitation.role }), timestamp, userId, invitation.workspaceId)
+      `).bind(uuid(), invitation.workspaceId, userId, userId, JSON.stringify({ username, role: invitation.role }), timestamp, userId, invitation.workspaceId)
     ]);
   } catch { return json({ error: "Invitation déjà utilisée, compte existant ou siège indisponible." }, 409); }
   if (!(accepted?.[0]?.meta?.changes > 0) || !(accepted?.[1]?.meta?.changes > 0) || !(accepted?.[2]?.meta?.changes > 0))
     return json({ error: "Invitation déjà utilisée ou nombre maximal d’utilisateurs atteint." }, 409);
-  return json({ ok: true, workspaceId: invitation.workspaceId, user: { id: userId, email: invitation.email, displayName: String(data.displayName).trim(), role: invitation.role } }, 201);
+  return json({ ok: true, workspaceId: invitation.workspaceId, user: { id: userId, username, displayName: String(data.displayName).trim(), role: invitation.role } }, 201);
 }
 async function createInvitation(req, env, ctx) {
-  if (!["owner", "admin"].includes(ctx.role)) return json({ error: "Droits administrateur requis." }, 403);
+  if (ctx.role !== "owner") return json({ error: "Droits du propriétaire requis." }, 403);
   const data = await readJson(req);
   if (!data) return json({ error: "JSON invalide." }, 400);
-  const email = normalizeEmail(data.email), role = String(data.role || "viewer");
-  if (!validEmail(email) || !new Set(["admin", "manager", "editor", "viewer"]).has(role))
-    return json({ error: "E-mail ou rôle invalide." }, 400);
-  if (ctx.role === "admin" && role === "admin") return json({ error: "Seul le propriétaire peut inviter un administrateur." }, 403);
+  const role = String(data.role || "viewer");
+  if (!new Set(["editor", "viewer"]).has(role))
+    return json({ error: "Rôle invalide : choisissez Editor ou Viewer." }, 400);
   await env.DB.prepare("UPDATE workspace_invitations SET status='expired' WHERE workspace_id=? AND status='pending' AND expires_at<=?")
     .bind(ctx.workspaceId, now()).run();
-  const existing = await env.DB.prepare("SELECT id FROM workspace_users WHERE workspace_id=? AND email_normalized=?")
-    .bind(ctx.workspaceId, email).first();
-  if (existing) return json({ error: "Cet e-mail possède déjà un compte dans cet espace." }, 409);
-  const pending = await env.DB.prepare("SELECT id FROM workspace_invitations WHERE workspace_id=? AND email_normalized=? AND status='pending'")
-    .bind(ctx.workspaceId, email).first();
-  if (pending) return json({ error: "Une invitation non expirée existe déjà pour cet e-mail." }, 409);
   const invitationToken = randomToken(32), invitationId = uuid(), timestamp = now();
+  // Reuse the legacy NOT NULL column as a non-identifying invitation reservation key.
+  const invitationKey = "invite-" + invitationId + "@local.invalid";
   const expiresAt = new Date(Date.now() + 7 * 86400000).toISOString();
   let inserted;
   try {
@@ -314,7 +310,7 @@ async function createInvitation(req, env, ctx) {
         (SELECT COUNT(*) FROM workspace_users WHERE workspace_id=? AND status IN ('active','invited')) +
         (SELECT COUNT(*) FROM workspace_invitations WHERE workspace_id=? AND status='pending' AND expires_at>?) <
         (SELECT max_users FROM product_cloud_policies WHERE product_id=?)
-    `).bind(invitationId, ctx.workspaceId, email, role, await sha256(invitationToken), expiresAt, ctx.userId, timestamp,
+    `).bind(invitationId, ctx.workspaceId, invitationKey, role, await sha256(invitationToken), expiresAt, ctx.userId, timestamp,
       ctx.workspaceId, ctx.workspaceId, timestamp, ctx.productId).run();
   } catch {
     return json({ error: "Une invitation existe déjà pour cet e-mail ou la réservation du siège a échoué." }, 409);
@@ -322,13 +318,13 @@ async function createInvitation(req, env, ctx) {
   if (!(inserted.meta?.changes > 0)) return json({ error: "Nombre maximal d’utilisateurs atteint." }, 409);
   await audit(env, ctx, "invitation.created", "invitation", invitationId, { email, role });
   // The calling application must deliver this one-time token through its own trusted channel.
-  return json({ ok: true, invitation: { id: invitationId, email, role, expiresAt, invitationToken, delivery: "manual_or_integrated" } }, 201);
+  return json({ ok: true, invitation: { id: invitationId, role, expiresAt, invitationToken, delivery: ["copy_code", "qr_code"] } }, 201);
 }
 async function manageUsers(req, env, ctx, url, path) {
   if (!["owner", "admin"].includes(ctx.role)) return json({ error: "Droits administrateur requis." }, 403);
   if (path === "/v1/workspace/users" && req.method === "GET") {
     const rows = await env.DB.prepare(`
-      SELECT u.id,u.email_normalized AS email,u.display_name AS displayName,
+      SELECT u.id,u.email_normalized AS username,u.display_name AS displayName,
         u.status AS userStatus,m.role,m.status AS membershipStatus,
         u.created_at AS createdAt,u.last_login_at AS lastLoginAt
       FROM workspace_users u
@@ -354,13 +350,9 @@ async function manageUsers(req, env, ctx, url, path) {
   `).bind(ctx.workspaceId, targetId).first();
   if (!target) return json({ error: "Utilisateur introuvable dans cet espace." }, 404);
   if (target.role === "owner") return json({ error: "Le propriétaire ne peut pas être modifié par cette route." }, 409);
-  if (ctx.role === "admin" && target.role === "admin")
-    return json({ error: "Seul le propriétaire peut modifier un administrateur." }, 403);
   const nextRole = Object.hasOwn(data, "role") ? String(data.role) : target.role;
   const nextStatus = Object.hasOwn(data, "status") ? String(data.status) : target.membershipStatus;
-  const allowedRoles = ctx.role === "owner"
-    ? new Set(["admin", "manager", "editor", "viewer"])
-    : new Set(["manager", "editor", "viewer"]);
+  const allowedRoles = new Set(["editor", "viewer"]);
   if (!allowedRoles.has(nextRole) || !["active", "suspended", "revoked"].includes(nextStatus))
     return json({ error: "Rôle ou état non autorisé." }, 400);
   const userStatus = nextStatus === "active" ? "active" : nextStatus === "suspended" ? "suspended" : "disabled";
@@ -428,7 +420,7 @@ async function workspaceRoute(req, env, url, path) {
   const ctx = await sessionFromRequest(req, env);
   if (!ctx) return json({ error: "Session utilisateur invalide, expirée ou révoquée." }, 401);
   if (path === "/v1/workspace/me" && req.method === "GET") {
-    return json({ workspace: { id: ctx.workspaceId, productId: ctx.productId }, user: { id: ctx.userId, email: ctx.email, displayName: ctx.displayName, role: ctx.role } });
+    return json({ workspace: { id: ctx.workspaceId, productId: ctx.productId }, user: { id: ctx.userId, username: ctx.email, displayName: ctx.displayName, role: ctx.role } });
   }
   if (path === "/v1/workspace/logout" && req.method === "POST") {
     await env.DB.prepare("UPDATE workspace_sessions SET revoked_at=? WHERE id=?").bind(now(), ctx.sessionId).run();

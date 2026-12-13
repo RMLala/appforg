@@ -271,6 +271,23 @@ test('workspace API supports one shared licence, named users and shared revision
     );
     assert.equal(deniedWrite.status, 403);
 
+    // Viewer must be denied all workspace administration and audit endpoints, not only snapshot writes.
+    const viewerUsers = await handleWorkspace(
+      request('/v1/workspace/users', 'GET', undefined, viewerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/users')
+    );
+    assert.equal(viewerUsers.status, 403);
+    const viewerAudit = await handleWorkspace(
+      request('/v1/workspace/audit', 'GET', undefined, viewerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/audit')
+    );
+    assert.equal(viewerAudit.status, 403);
+    const viewerInvite = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', { email: 'blocked@example.test', role: 'viewer' }, viewerData.session.token),
+      env, new URL('https://worker.test/v1/workspace/invitations')
+    );
+    assert.equal(viewerInvite.status, 403);
+
     const quotaInvitation = await handleWorkspace(
       request('/v1/workspace/invitations', 'POST', { email: 'fourth@example.test', role: 'viewer' }, ownerData.session.token),
       env, new URL('https://worker.test/v1/workspace/invitations')

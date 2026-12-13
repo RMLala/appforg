@@ -93,7 +93,7 @@ test('workspace API supports one shared licence, named users and shared revision
       request('/v1/workspace/bootstrap', 'POST', {
         workspaceName: 'CPV Organisation',
         ownerName: 'Compte propriétaire',
-        email: 'owner@example.test',
+        username: 'owner1',
         password: 'Correct-Horse-Workspace-2026'
       }, cloudToken),
       env,
@@ -115,7 +115,7 @@ test('workspace API supports one shared licence, named users and shared revision
 
     const invitationResponse = await handleWorkspace(
       request('/v1/workspace/invitations', 'POST', {
-        email: 'member@example.test',
+        username: 'member1',
         role: 'editor'
       }, ownerData.session.token),
       env,
@@ -128,6 +128,7 @@ test('workspace API supports one shared licence, named users and shared revision
       request('/v1/workspace/invitations/accept', 'POST', {
         invitationToken: invitationData.invitation.invitationToken,
         displayName: 'Collaborateur',
+        username: 'member1',
         password: 'Another-Strong-Workspace-2026'
       }),
       env,
@@ -138,7 +139,7 @@ test('workspace API supports one shared licence, named users and shared revision
 
     const login = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {
-        email: 'member@example.test',
+        username: 'member1',
         password: 'Another-Strong-Workspace-2026'
       }, cloudToken),
       env,
@@ -150,7 +151,7 @@ test('workspace API supports one shared licence, named users and shared revision
     // A distinct named user can authenticate on the second activated device using the same licence.
     const secondDeviceLogin = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {
-        email: 'member@example.test',
+        username: 'member1',
         password: 'Another-Strong-Workspace-2026'
       }, secondCloudToken),
       env,
@@ -198,14 +199,14 @@ test('workspace API supports one shared licence, named users and shared revision
     assert.equal(conflict.status, 409);
 
     const viewerInvitation = await handleWorkspace(
-      request('/v1/workspace/invitations', 'POST', { email: 'viewer@example.test', role: 'viewer' }, ownerData.session.token),
+      request('/v1/workspace/invitations', 'POST', { username: 'viewer1', role: 'viewer' }, ownerData.session.token),
       env, new URL('https://worker.test/v1/workspace/invitations')
     );
     assert.equal(viewerInvitation.status, 201);
     const viewerInviteData = await viewerInvitation.json();
 
     const duplicateInvitation = await handleWorkspace(
-      request('/v1/workspace/invitations', 'POST', { email: 'viewer@example.test', role: 'viewer' }, ownerData.session.token),
+      request('/v1/workspace/invitations', 'POST', { username: 'viewer1', role: 'viewer' }, ownerData.session.token),
       env, new URL('https://worker.test/v1/workspace/invitations')
     );
     assert.equal(duplicateInvitation.status, 409);
@@ -214,31 +215,23 @@ test('workspace API supports one shared licence, named users and shared revision
       request('/v1/workspace/invitations/accept', 'POST', {
         invitationToken: viewerInviteData.invitation.invitationToken,
         displayName: 'Lecteur',
+        username: 'viewer1',
         password: 'Viewer-Strong-Workspace-2026'
       }),
       env, new URL('https://worker.test/v1/workspace/invitations/accept')
     );
     assert.equal(viewerAccepted.status, 201);
 
-    const promoteMember = await handleWorkspace(
+    const deniedAdminPromotion = await handleWorkspace(
       request('/v1/workspace/users/' + memberData.user.id, 'PATCH', { role: 'admin' }, ownerData.session.token),
       env, new URL('https://worker.test/v1/workspace/users/' + memberData.user.id)
     );
-    assert.equal(promoteMember.status, 200);
-    const adminLogin = await handleWorkspace(
-      request('/v1/workspace/login', 'POST', {
-        email: 'member@example.test',
-        password: 'Another-Strong-Workspace-2026'
-      }, cloudToken),
-      env, new URL('https://worker.test/v1/workspace/login')
-    );
-    assert.equal(adminLogin.status, 200);
-    const adminData = await adminLogin.json();
-    const deniedAdminInvite = await handleWorkspace(
-      request('/v1/workspace/invitations', 'POST', { email: 'newadmin@example.test', role: 'admin' }, adminData.session.token),
+    assert.equal(deniedAdminPromotion.status, 400);
+    const deniedEditorInvite = await handleWorkspace(
+      request('/v1/workspace/invitations', 'POST', { role: 'viewer' }, memberData.session.token),
       env, new URL('https://worker.test/v1/workspace/invitations')
     );
-    assert.equal(deniedAdminInvite.status, 403);
+    assert.equal(deniedEditorInvite.status, 403);
     const demoteMember = await handleWorkspace(
       request('/v1/workspace/users/' + memberData.user.id, 'PATCH', { role: 'editor' }, ownerData.session.token),
       env, new URL('https://worker.test/v1/workspace/users/' + memberData.user.id)
@@ -246,7 +239,7 @@ test('workspace API supports one shared licence, named users and shared revision
     assert.equal(demoteMember.status, 200);
     const refreshedMemberLogin = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {
-        email: 'member@example.test',
+        username: 'member1',
         password: 'Another-Strong-Workspace-2026'
       }, cloudToken),
       env, new URL('https://worker.test/v1/workspace/login')
@@ -256,7 +249,7 @@ test('workspace API supports one shared licence, named users and shared revision
 
     const viewerLogin = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {
-        email: 'viewer@example.test', password: 'Viewer-Strong-Workspace-2026'
+        username: 'viewer1', password: 'Viewer-Strong-Workspace-2026'
       }, cloudToken),
       env, new URL('https://worker.test/v1/workspace/login')
     );
@@ -371,7 +364,7 @@ test('workspace API supports one shared licence, named users and shared revision
       request('/v1/workspace/bootstrap', 'POST', {
         workspaceName: 'Autre organisation',
         ownerName: 'Autre propriétaire',
-        email: 'owner@other.example.test',
+        username: 'owner2',
         password: 'Other-Strong-Workspace-2026'
       }, otherProductCloudToken),
       env,

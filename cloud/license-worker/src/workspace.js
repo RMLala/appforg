@@ -98,7 +98,7 @@ async function sessionContext(env, token) {
     JOIN product_cloud_policies cp ON cp.product_id=w.product_id
     WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?
   `).bind(tokenHash, now()).first();
-  if (!row || row.workspaceStatus !== "active" || row.userStatus !== "active" ||
+  if (!row || !roles.has(row.role) || row.workspaceStatus !== "active" || row.userStatus !== "active" ||
       row.membershipStatus !== "active" || row.licenseStatus !== "active" ||
       row.paidConfirmed !== 1 || row.licenseCloudEnabled !== 1 ||
       row.productStatus !== "active" || row.policyCloudEnabled !== 1 ||

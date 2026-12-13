@@ -127,6 +127,7 @@ test('workspace API supports one shared licence, named users and shared revision
     const accepted = await handleWorkspace(
       request('/v1/workspace/invitations/accept', 'POST', {
         invitationToken: invitationData.invitation.invitationToken,
+        installationId: 'collaborator-install-device-0003',
         displayName: 'Collaborateur',
         username: 'member1',
         password: 'Another-Strong-Workspace-2026'
@@ -135,13 +136,24 @@ test('workspace API supports one shared licence, named users and shared revision
       new URL('https://worker.test/v1/workspace/invitations/accept')
     );
     assert.equal(accepted.status, 201);
-    assert.equal((await accepted.json()).user.role, 'editor');
+    const acceptedData = await accepted.json();
+    assert.equal(acceptedData.user.role, 'editor');
+    assert.ok(acceptedData.session.token, 'invitation must return a ready-to-use workspace session');
+    const acceptedMe = await handleWorkspace(
+      request('/v1/workspace/me', 'GET', undefined, acceptedData.session.token),
+      env,
+      new URL('https://worker.test/v1/workspace/me')
+    );
+    assert.equal(acceptedMe.status, 200);
 
+    // The invited collaborator can sign in again on this authorized device without a licence code.
     const login = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {
+        workspaceId: ownerData.workspace.id,
+        installationId: 'collaborator-install-device-0003',
         username: 'member1',
         password: 'Another-Strong-Workspace-2026'
-      }, cloudToken),
+      }),
       env,
       new URL('https://worker.test/v1/workspace/login')
     );
@@ -214,6 +226,7 @@ test('workspace API supports one shared licence, named users and shared revision
     const viewerAccepted = await handleWorkspace(
       request('/v1/workspace/invitations/accept', 'POST', {
         invitationToken: viewerInviteData.invitation.invitationToken,
+        installationId: 'viewer-installation-device-0004',
         displayName: 'Lecteur',
         username: 'viewer1',
         password: 'Viewer-Strong-Workspace-2026'
@@ -249,8 +262,10 @@ test('workspace API supports one shared licence, named users and shared revision
 
     const viewerLogin = await handleWorkspace(
       request('/v1/workspace/login', 'POST', {
+        workspaceId: ownerData.workspace.id,
+        installationId: 'viewer-installation-device-0004',
         username: 'viewer1', password: 'Viewer-Strong-Workspace-2026'
-      }, cloudToken),
+      }),
       env, new URL('https://worker.test/v1/workspace/login')
     );
     assert.equal(viewerLogin.status, 200);
@@ -337,6 +352,7 @@ test('workspace API supports one shared licence, named users and shared revision
     const deniedSuspendedAccept = await handleWorkspace(
       request('/v1/workspace/invitations/accept', 'POST', {
         invitationToken: suspendedInviteData.invitation.invitationToken,
+        installationId: 'suspended-installation-device-0005',
         displayName: 'Compte suspendu',
         username: 'suspended1',
         password: 'Suspended-Strong-Workspace-2026'

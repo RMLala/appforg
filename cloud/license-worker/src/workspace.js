@@ -313,10 +313,10 @@ async function createInvitation(req, env, ctx) {
     `).bind(invitationId, ctx.workspaceId, invitationKey, role, await sha256(invitationToken), expiresAt, ctx.userId, timestamp,
       ctx.workspaceId, ctx.workspaceId, timestamp, ctx.productId).run();
   } catch {
-    return json({ error: "Une invitation existe déjà pour cet e-mail ou la réservation du siège a échoué." }, 409);
+    return json({ error: "Une invitation identique existe déjà ou la réservation du siège a échoué." }, 409);
   }
   if (!(inserted.meta?.changes > 0)) return json({ error: "Nombre maximal d’utilisateurs atteint." }, 409);
-  await audit(env, ctx, "invitation.created", "invitation", invitationId, { email, role });
+  await audit(env, ctx, "invitation.created", "invitation", invitationId, { role, delivery: ["copy_code", "qr_code"] });
   // The calling application must deliver this one-time token through its own trusted channel.
   return json({ ok: true, invitation: { id: invitationId, role, expiresAt, invitationToken, delivery: ["copy_code", "qr_code"] } }, 201);
 }
@@ -330,7 +330,7 @@ async function manageUsers(req, env, ctx, url, path) {
       FROM workspace_users u
       JOIN workspace_memberships m ON m.workspace_id=u.workspace_id AND m.user_id=u.id
       WHERE u.workspace_id=?
-      ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END,
+      ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'editor' THEN 1 WHEN 'viewer' THEN 2 ELSE 3 END,
         u.display_name COLLATE NOCASE
     `).bind(ctx.workspaceId).all();
     return json({ users: rows.results || [] });

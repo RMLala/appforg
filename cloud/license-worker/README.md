@@ -83,4 +83,9 @@ La migration additive `0009_product_cloud_policies.sql` ajoute une politique ind
 
 L'administration utilise `GET` et `PUT /admin/apps/:productId/features`, protégés par `ADMIN_API_TOKEN`. Le Worker valide les paramètres, applique le plafond produit d'appareils pendant l'activation et refuse le Cloud lorsque le produit le désactive.
 
-**Important :** `collaboration_enabled` et `max_users` constituent pour l'instant une politique de configuration. Les comptes utilisateurs, invitations, rôles côté serveur et la synchronisation partagée multi-utilisateur ne sont pas encore livrés. Ne pas activer commercialement la collaboration avant la livraison de ces routes et contrôles.
+**État V3 actuel :** le runtime Workspace est maintenant livré dans `src/workspace.js` et routé par `src/entry.js`. Il fournit la création de l’espace propriétaire, l’authentification par identifiant/mot de passe, les invitations à usage unique, l’acceptation avec autorisation du nouvel appareil, les rôles Owner/Editor/Viewer, la révocation des sessions, l’audit et les snapshots partagés à révision optimiste. La collaboration reste désactivée par défaut et doit être activée explicitement par Product ID après validation du client. Une seule licence commerciale porte l’espace et ses membres ; les collaborateurs invités ne saisissent pas un code de licence distinct. La recette réelle sur deux appareils et la vérification de la politique D1 de production restent obligatoires avant activation commerciale.
+
+
+## Essai gratuit
+
+La durée standard des nouveaux essais est de **168 heures (7 jours)**. Les essais déjà créés conservent leur `expires_at` initial ; une modification de configuration ne les prolonge pas rétroactivement.

@@ -4,23 +4,26 @@ Workflow : `.github/workflows/backup-license-d1.yml`
 
 ## Objet
 
-Créer à la demande une sauvegarde complète de la base distante `appforge-licenses`, chiffrée avant publication comme artefact GitHub Actions.
+Créer une sauvegarde chiffrée de la base distante `appforge-licenses`, vérifier son déchiffrement et sa restauration dans une base D1 locale éphémère, puis publier uniquement l'archive chiffrée.
+
+## Déclenchement
+
+- Automatique : tous les jours à 02:15 UTC (05:15 à Madagascar).
+- Manuel : GitHub → Actions → **AppForge D1 — encrypted backup only** → Run workflow → branche `main`.
 
 ## Garanties de périmètre
 
-Ce workflow :
-- valide les secrets Cloudflare et le format de la clé de chiffrement ;
-- exporte D1 avec `wrangler d1 export --remote` ;
+Le workflow :
+- valide les identifiants Cloudflare et le format de la clé de chiffrement ;
+- exporte la base distante avec `wrangler d1 export --remote` ;
 - chiffre l'export avec AES-256-GCM ;
-- supprime le SQL en clair du runner après chiffrement ;
+- vérifie l'authenticité GCM et déchiffre une copie temporaire ;
+- restaure le SQL dans une base D1 locale éphémère avec `wrangler d1 execute --local` ;
+- supprime les fichiers SQL en clair du runner, même en cas d'échec de l'étape de vérification ;
 - publie uniquement le fichier chiffré et ses métadonnées SHA-256 ;
-- conserve l'artefact 90 jours.
+- conserve l'artefact GitHub pendant 90 jours.
 
-Il n'applique aucune migration, ne déploie pas le Worker, ne modifie aucun secret et n'écrit aucune donnée métier. Il est indépendant du workflow de déploiement de production.
-
-## Exécution
-
-GitHub → Actions → **AppForge D1 — encrypted backup only** → Run workflow → branche `main`.
+Aucune migration, aucun déploiement Worker, aucune modification de secret et aucune écriture métier sur D1 distante ne sont effectués. La restauration de contrôle est strictement locale et éphémère.
 
 ## Artefact produit
 
@@ -34,10 +37,15 @@ Format binaire : signature `AFD1BKP1` (8 octets), IV (12 octets), tag GCM (16 oc
 
 ## Archivage Dropbox
 
-Après exécution, télécharger l'artefact ZIP depuis GitHub Actions, puis déposer le ZIP chiffré dans le dossier d'archives AppForge Infrastructure sur Dropbox. Ne jamais déposer le SQL en clair ni la clé dans Dropbox avec l'archive.
+L'artefact GitHub doit être copié dans :
+`/APPFORGE STUDIO/AppForge Infrastructure/D1 — Database & migrations/`
 
-La conservation GitHub de 90 jours est un tampon, pas un substitut à l'archivage durable.
+À ce stade, l'archivage Dropbox est une opération distincte : le workflow GitHub ne dispose pas d'un accès Dropbox configuré. Ne jamais déposer le SQL en clair ni la clé de chiffrement dans Dropbox.
 
-## Restauration
+La conservation GitHub de 90 jours est un tampon, pas un substitut à l'archivage durable. La sauvegarde doit être copiée vers Dropbox après chaque exécution planifiée tant que l'intégration sécurisée Dropbox n'est pas mise en place.
 
-Ne jamais restaurer directement sur la base de production sans décision explicite. Vérifier d'abord SHA-256, déchiffrer avec la clé conservée séparément, puis restaurer et tester sur une base D1 de récupération distincte.
+## Restauration réelle
+
+Le contrôle local vérifie que le fichier peut être authentifié, déchiffré et exécuté dans une base locale. Il ne remplace pas encore un exercice de restauration sur une base D1 distante de récupération distincte.
+
+Ne jamais restaurer directement sur la base de production sans décision explicite. Une restauration distante de test nécessite une base D1 dédiée, distincte de `appforge-licenses`.

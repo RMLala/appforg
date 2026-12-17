@@ -2,6 +2,8 @@ name: AppForge D1 — encrypted backup only
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '15 2 * * *'
 
 permissions:
   contents: read
@@ -60,7 +62,6 @@ jobs:
           D1_BACKUP_ENCRYPTION_KEY: ${{ secrets.D1_BACKUP_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
-          trap 'rm -f /tmp/appforge-d1-backup.sql' EXIT
           node <<'NODE'
           const fs = require('node:fs');
           const crypto = require('node:crypto');
@@ -86,10 +87,38 @@ jobs:
             sha256: crypto.createHash('sha256').update(envelope).digest('hex')
           };
           fs.writeFileSync('/tmp/appforge-d1-backup-metadata.json', JSON.stringify(metadata, null, 2) + '\n', { mode: 0o600 });
-          fs.rmSync(sqlPath, { force: true });
-          console.log('PASS: encrypted backup created; plaintext SQL removed.');
+          console.log('PASS: encrypted backup created; plaintext retained only for isolated restore verification.');
           console.log('SHA-256:', metadata.sha256);
           NODE
+
+      - name: Verify decryption and restore into isolated local D1
+        env:
+          D1_BACKUP_ENCRYPTION_KEY: ${{ secrets.D1_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const keyHex = process.env.D1_BACKUP_ENCRYPTION_KEY || '';
+          const input = fs.readFileSync('/tmp/appforge-d1-backup.sql.enc');
+          if (input.subarray(0, 8).toString() !== 'AFD1BKP1') throw new Error('Invalid backup envelope.');
+          const iv = input.subarray(8, 20);
+          const tag = input.subarray(20, 36);
+          const ciphertext = input.subarray(36);
+          const decipher = crypto.createDecipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), iv);
+          decipher.setAuthTag(tag);
+          const sql = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+          if (!sql.length) throw new Error('Decrypted SQL is empty.');
+          fs.writeFileSync('/tmp/appforge-d1-restore-check.sql', sql, { mode: 0o600 });
+          console.log('PASS: AES-256-GCM authentication and decryption verified.');
+          NODE
+          npx wrangler d1 execute appforge-licenses --local --file=/tmp/appforge-d1-restore-check.sql
+          npx wrangler d1 execute appforge-licenses --local --command="SELECT name FROM sqlite_master WHERE type='table' ORDER BY name LIMIT 1;"
+          echo "PASS: backup SQL restored into ephemeral local D1; remote D1 was not targeted."
+
+      - name: Remove plaintext SQL files
+        if: always()
+        run: rm -f /tmp/appforge-d1-backup.sql /tmp/appforge-d1-restore-check.sql
 
       - name: Publish encrypted backup artifact
         uses: actions/upload-artifact@v4

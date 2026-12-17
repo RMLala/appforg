@@ -41,30 +41,14 @@ jobs:
           mkdir -p release-output
           cd dist
           zip -qr ../release-output/AppForge-Studio-15.8.9-HTML.zip .
+          test -s ../release-output/AppForge-Studio-15.8.9-HTML.zip
       - uses: actions/upload-artifact@v4
         with:
           name: AppForge-Studio-15.8.9-HTML
           path: release-output/AppForge-Studio-15.8.9-HTML.zip
           if-no-files-found: error
           retention-days: 30
-      - name: Package complete source project (tracked files only)
-        run: |
-          mkdir -p release-output
-          git archive --format=zip --output=release-output/AppForge-Studio-15.8.9-Source.zip HEAD
-          test -s release-output/AppForge-Studio-15.8.9-Source.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AppForge-Studio-15.8.9-Source
-          path: release-output/AppForge-Studio-15.8.9-Source.zip
-          if-no-files-found: error
-          retention-days: 30
-      - name: Build API29 Debug APK for CI validation
-        run: |
-          chmod +x android/gradlew
-          cd android
-          ./gradlew --no-daemon assembleApi29Debug
       - name: Check release signing secrets
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -76,8 +60,8 @@ jobs:
           test -n "$KEYSTORE_PASSWORD" || (echo "Secret KEYSTORE_PASSWORD absent"; exit 1)
           test -n "$KEY_PASSWORD" || (echo "Secret KEY_PASSWORD absent"; exit 1)
           echo "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/android/app/release-key.jks"
+          test -s "$GITHUB_WORKSPACE/android/app/release-key.jks"
       - name: Build signed API29 Release APK
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/android/app/release-key.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -85,23 +69,21 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           cd android
+          chmod +x ./gradlew
           ./gradlew --no-daemon assembleApi29Release
           mkdir -p ../release-output
           cp app/build/outputs/apk/api29/release/app-api29-release.apk ../release-output/AppForge-Studio-15.8.9-API29-Release.apk
-      - name: Verify signed API29 APK
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Verify signed API29 Release APK
         run: |
           test -s release-output/AppForge-Studio-15.8.9-API29-Release.apk
-          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs release-output/AppForge-Studio-15.8.9-API29-Release.apk
+          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --verbose --print-certs release-output/AppForge-Studio-15.8.9-API29-Release.apk
       - uses: actions/upload-artifact@v4
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           name: AppForge-Studio-15.8.9-API29-Release
           path: release-output/AppForge-Studio-15.8.9-API29-Release.apk
           if-no-files-found: error
           retention-days: 30
   launch-smoke:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     strategy:
       fail-fast: false
@@ -110,6 +92,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: AppForge-Studio-15.8.9-API29-Release
@@ -117,7 +100,7 @@ jobs:
       - name: Enable Android emulator hardware acceleration
         run: |
           if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; else echo 'KVM device unavailable; emulator will use software rendering'; fi
-      - name: Launch on Android API ${{ matrix.api-level }} emulator
+      - name: Launch signed Release APK on Android API ${{ matrix.api-level }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: ${{ matrix.api-level }}
@@ -142,11 +125,11 @@ jobs:
             adb shell screencap -p /sdcard/appforge-smoke.png
             adb pull /sdcard/appforge-smoke.png appforge-smoke.png
             test -s appforge-smoke.png
-      - name: Upload Android 13 launch evidence
+      - name: Upload API ${{ matrix.api-level }} Release launch evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AppForge-Studio-15.8.9-Android-${{ matrix.api-level }}-launch-evidence
+          name: AppForge-Studio-15.8.9-Android-${{ matrix.api-level }}-release-evidence
           path: |
             appforge-smoke.png
             appforge-crash.log

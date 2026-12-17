@@ -51,7 +51,6 @@ jobs:
         run: |
           set -euo pipefail
           SQL_FILE=/tmp/appforge-d1-backup.sql
-          trap 'rm -f "$SQL_FILE"' EXIT
           npx wrangler d1 export appforge-licenses --remote --output="$SQL_FILE"
           test -s "$SQL_FILE"
           echo "PASS: D1 export generated in the temporary runner."
@@ -61,6 +60,7 @@ jobs:
           D1_BACKUP_ENCRYPTION_KEY: ${{ secrets.D1_BACKUP_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
+          trap 'rm -f /tmp/appforge-d1-backup.sql' EXIT
           node <<'NODE'
           const fs = require('node:fs');
           const crypto = require('node:crypto');

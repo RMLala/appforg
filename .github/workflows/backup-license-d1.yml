@@ -1,0 +1,107 @@
+name: AppForge D1 — encrypted backup only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appforge-d1-backup-only
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: cloud/license-worker
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Worker tooling
+        run: npm install --no-audit --no-fund
+
+      - name: Validate Cloudflare credentials and encryption key
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_BACKUP_ENCRYPTION_KEY: ${{ secrets.D1_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "FAIL: CLOUDFLARE_API_TOKEN absent"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "FAIL: CLOUDFLARE_ACCOUNT_ID absent"; exit 1; }
+          test "$CLOUDFLARE_ACCOUNT_ID" = "950250f745ef2c98e286b9b120a6cae4" || {
+            echo "FAIL: Cloudflare account mismatch"; exit 1;
+          }
+          printf '%s' "$D1_BACKUP_ENCRYPTION_KEY" | grep -Eq '^[a-fA-F0-9]{64}$' || {
+            echo "FAIL: backup key must be exactly 64 hexadecimal characters"; exit 1;
+          }
+          echo "PASS: credentials and encryption key format validated."
+
+      - name: Export remote D1 (read-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          SQL_FILE=/tmp/appforge-d1-backup.sql
+          trap 'rm -f "$SQL_FILE"' EXIT
+          npx wrangler d1 export appforge-licenses --remote --output="$SQL_FILE"
+          test -s "$SQL_FILE"
+          echo "PASS: D1 export generated in the temporary runner."
+
+      - name: Encrypt export and create integrity metadata
+        env:
+          D1_BACKUP_ENCRYPTION_KEY: ${{ secrets.D1_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const keyHex = process.env.D1_BACKUP_ENCRYPTION_KEY || '';
+          if (!/^[a-fA-F0-9]{64}$/.test(keyHex)) throw new Error('Invalid backup key format.');
+          const sqlPath = '/tmp/appforge-d1-backup.sql';
+          const encryptedPath = '/tmp/appforge-d1-backup.sql.enc';
+          const sql = fs.readFileSync(sqlPath);
+          if (!sql.length) throw new Error('Empty D1 export.');
+          const iv = crypto.randomBytes(12);
+          const cipher = crypto.createCipheriv('aes-256-gcm', Buffer.from(keyHex, 'hex'), iv);
+          const ciphertext = Buffer.concat([cipher.update(sql), cipher.final()]);
+          const envelope = Buffer.concat([Buffer.from('AFD1BKP1'), iv, cipher.getAuthTag(), ciphertext]);
+          fs.writeFileSync(encryptedPath, envelope, { mode: 0o600 });
+          const metadata = {
+            format: 'AFD1BKP1',
+            cipher: 'AES-256-GCM',
+            database: 'appforge-licenses',
+            commit: process.env.GITHUB_SHA,
+            workflowRunId: process.env.GITHUB_RUN_ID,
+            createdAt: new Date().toISOString(),
+            encryptedBytes: envelope.length,
+            sha256: crypto.createHash('sha256').update(envelope).digest('hex')
+          };
+          fs.writeFileSync('/tmp/appforge-d1-backup-metadata.json', JSON.stringify(metadata, null, 2) + '\n', { mode: 0o600 });
+          fs.rmSync(sqlPath, { force: true });
+          console.log('PASS: encrypted backup created; plaintext SQL removed.');
+          console.log('SHA-256:', metadata.sha256);
+          NODE
+
+      - name: Publish encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: appforge-d1-backup-${{ github.run_id }}
+          path: |
+            /tmp/appforge-d1-backup.sql.enc
+            /tmp/appforge-d1-backup-metadata.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Confirm backup-only execution
+        run: |
+          echo "BACKUP ONLY COMPLETE."
+          echo "No D1 migration, Worker deployment, secret write, or production data mutation was performed."

@@ -4,12 +4,12 @@ Workflow : `.github/workflows/backup-license-d1.yml`
 
 ## Objet
 
-Créer une sauvegarde chiffrée de la base distante `appforge-licenses`, vérifier son déchiffrement et sa restauration dans une base D1 locale éphémère, puis publier uniquement l'archive chiffrée.
+Créer à la demande une sauvegarde chiffrée de la base distante `appforge-licenses`, vérifier son déchiffrement et sa restauration dans une base D1 locale éphémère, puis publier uniquement l'archive chiffrée.
 
 ## Déclenchement
 
-- Automatique : tous les jours à 02:15 UTC (05:15 à Madagascar).
-- Manuel : GitHub → Actions → **AppForge D1 — encrypted backup only** → Run workflow → branche `main`.
+- Manuel uniquement : GitHub → Actions → **AppForge D1 — encrypted backup only** → Run workflow → branche `main`.
+- Aucune planification automatique n'est configurée.
 
 ## Garanties de périmètre
 
@@ -37,12 +37,12 @@ Format binaire : signature `AFD1BKP1` (8 octets), IV (12 octets), tag GCM (16 oc
 
 ## Archivage Dropbox
 
-L'artefact GitHub doit être copié dans :
+Après déclenchement manuel, l'artefact GitHub peut être copié dans :
 `/APPFORGE STUDIO/AppForge Infrastructure/D1 — Database & migrations/`
 
-À ce stade, l'archivage Dropbox est une opération distincte : le workflow GitHub ne dispose pas d'un accès Dropbox configuré. Ne jamais déposer le SQL en clair ni la clé de chiffrement dans Dropbox.
+L'archivage Dropbox reste une opération distincte : le workflow GitHub ne dispose pas d'un accès Dropbox configuré. Ne jamais déposer le SQL en clair ni la clé de chiffrement dans Dropbox.
 
-La conservation GitHub de 90 jours est un tampon, pas un substitut à l'archivage durable. La sauvegarde doit être copiée vers Dropbox après chaque exécution planifiée tant que l'intégration sécurisée Dropbox n'est pas mise en place.
+La conservation GitHub de 90 jours est un tampon, pas un substitut à l'archivage durable.
 
 ## Restauration réelle
 

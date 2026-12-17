@@ -2,8 +2,6 @@ name: AppForge D1 — encrypted backup only
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '15 2 * * *'
 
 permissions:
   contents: read
@@ -86,7 +84,7 @@ jobs:
             encryptedBytes: envelope.length,
             sha256: crypto.createHash('sha256').update(envelope).digest('hex')
           };
-          fs.writeFileSync('/tmp/appforge-d1-backup-metadata.json', JSON.stringify(metadata, null, 2) + '\n', { mode: 0o600 });
+          fs.writeFileSync('/tmp/appforge-d1-backup-metadata.json', JSON.stringify(metadata, null, 2) + '\\n', { mode: 0o600 });
           console.log('PASS: encrypted backup created; plaintext retained only for isolated restore verification.');
           console.log('SHA-256:', metadata.sha256);
           NODE

@@ -24,10 +24,10 @@ const webViewCompatibilityTag=`<script id="appforge-webview-compatibility">
 const capacitorTag='<script src="capacitor.js"></script><script>if(window.Capacitor?.registerPlugin)document.documentElement.style.visibility="hidden"</script>';
 function transpileInlineScripts(html,label){
  let index=0,count=0;
- const result=html.replace(/<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi,(full,attributes,code)=>{
+ const result=html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi,(full,attributes,code)=>{
   index++;
-  if(/\\bsrc\\s*=/i.test(attributes)||!code.trim())return full;
-  const typeMatch=attributes.match(/\\btype\\s*=\\s*["']([^"']+)["']/i);
+  if(/\bsrc\s*=/i.test(attributes)||!code.trim())return full;
+  const typeMatch=attributes.match(/\btype\s*=\s*["']([^"']+)["']/i);
   const type=typeMatch?typeMatch[1].toLowerCase():'text/javascript';
   if(type!=='text/javascript'&&type!=='application/javascript'&&type!=='text/ecmascript'&&type!=='application/ecmascript'&&type!=='module')return full;
   try{

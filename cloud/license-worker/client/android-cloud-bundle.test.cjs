@@ -43,7 +43,10 @@ test('Studio version, About page and Android metadata are synchronized', () => {
 
 test('Android dashboard attention panel keeps readable contrast in dark and light themes', () => {
   assert.match(bundle, /id="todayAttentionPanel"/);
-  assert.match(bundle, /id="appforge-dashboard-contrast-fix"/);
+  const styleStart = bundle.indexOf('<style id="appforge-dashboard-contrast-fix">');
+  const firstScript = bundle.indexOf('<script');
+  assert.ok(styleStart >= 0, 'Dashboard contrast CSS must exist in the generated Android bundle.');
+  assert.ok(styleStart < firstScript, 'Dashboard contrast CSS must be a real stylesheet before scripts, not text inside a JavaScript template.');
   assert.match(bundle, /#page-dashboard #todayAttentionPanel #attention \.pills span/);
   assert.match(bundle, /background:var\(--p2\)!important;color:var\(--t\)!important/);
   assert.match(bundle, /body\.light\[data-theme="light"\]/);

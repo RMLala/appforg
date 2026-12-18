@@ -116,9 +116,12 @@ jobs:
             adb shell am force-stop mg.appforge.studio
             adb shell am start -n mg.appforge.studio/.MainActivity
             sleep 25
+            adb shell dumpsys webviewupdate > appforge-webview.txt || true
+            adb shell dumpsys package com.google.android.webview | grep -E 'versionName|versionCode' > appforge-webview-package.txt || true
             adb logcat -d -b crash > appforge-crash.log
             adb logcat -d -s AndroidRuntime:E > appforge-androidruntime.log
-            cat appforge-crash.log appforge-androidruntime.log
+            adb logcat -d | grep -Ei 'chromium|webview|uncaught|syntaxerror|appforge runtime diagnostic' > appforge-webview-console.log || true
+            cat appforge-webview.txt appforge-webview-package.txt appforge-crash.log appforge-androidruntime.log appforge-webview-console.log
             ! grep -F 'FATAL EXCEPTION' appforge-crash.log appforge-androidruntime.log
             adb shell pidof mg.appforge.studio | grep -q '[0-9]'
             adb shell dumpsys activity activities | grep -E 'ResumedActivity|topResumedActivity' | grep 'mg.appforge.studio'
@@ -134,5 +137,8 @@ jobs:
             appforge-smoke.png
             appforge-crash.log
             appforge-androidruntime.log
+            appforge-webview.txt
+            appforge-webview-package.txt
+            appforge-webview-console.log
           if-no-files-found: ignore
           retention-days: 14

@@ -55,6 +55,7 @@ function transpileInlineScripts(html,label){
   cursor=closeEnd+1;
  }
  output+=html.slice(cursor);
+ if(count===0)throw new Error(label+' contains no inline scripts to transpile; refusing to ship an unverified WebView bundle.');
  console.log(label+': '+count+' inline scripts transpiled for Chrome/WebView 74.');
  return output;
 }

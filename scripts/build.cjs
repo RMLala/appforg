@@ -45,7 +45,7 @@ function transpileInlineScripts(html,label){
    const type=typeMatch?typeMatch[1].toLowerCase():'text/javascript';
    if(type==='text/javascript'||type==='application/javascript'||type==='text/ecmascript'||type==='application/ecmascript'||type==='module'){
     try{
-     const transformed=esbuild.transformSync(code,{loader:'js',target:'chrome74',legalComments:'none',sourcefile:label+'-inline-'+index+'.js'});
+     const transformed=esbuild.transformSync(code,{loader:'js',target:'chrome74',charset:'utf8',legalComments:'none',sourcefile:label+'-inline-'+index+'.js'});
      block='<script'+attributes+'>'+transformed.code+'</script>';
      count++;
     }catch(error){throw new Error(label+' inline script #'+index+' is not valid/transpilable for WebView 74: '+error.message);}
@@ -112,7 +112,7 @@ fs.writeFileSync(path.join(dist,'index.html'),studioHtml);
 fs.writeFileSync(path.join(dist,'PromptiPro.html'),prompti);
 function transpileJsFile(input,output,label){
  const code=fs.readFileSync(input,'utf8');
- const transformed=esbuild.transformSync(code,{loader:'js',target:'chrome74',legalComments:'none',sourcefile:label+'.js'});
+ const transformed=esbuild.transformSync(code,{loader:'js',target:'chrome74',charset:'utf8',legalComments:'none',sourcefile:label+'.js'});
  fs.mkdirSync(path.dirname(output),{recursive:true});
  fs.writeFileSync(output,transformed.code);
  console.log(label+': external JavaScript transpiled for Chrome/WebView 74.');

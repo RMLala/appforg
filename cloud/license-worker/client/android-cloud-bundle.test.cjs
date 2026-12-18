@@ -32,11 +32,24 @@ test('Android bundle retains migration cleanup for the retired owner credential 
 });
 
 test('Studio version, About page and Android metadata are synchronized', () => {
-  assert.equal(packageJson.version, '15.8.9');
-  assert.match(gradle, /versionCode\s+171/);
-  assert.match(gradle, /versionName\s+"15\.8\.9"/);
-  assert.match(bundle, /<dt>Version<\/dt><dd>15\.8\.9<\/dd>/);
-  assert.match(bundle, /Mise à jour du code<\/dt><dd>11 décembre 2026<\/dd>/);
+  assert.equal(packageJson.version, '15.8.10');
+  assert.match(gradle, /versionCode\s+172/);
+  assert.match(gradle, /versionName\s+"15\.8\.10"/);
+  assert.match(bundle, /<dt>Version<\/dt><dd>15\.8\.10<\/dd>/);
+  assert.match(bundle, /Mise à jour du code<\/dt><dd>18 décembre 2026<\/dd>/);
   assert.match(bundle, /getStatus\(\)\{return \{connected:/);
   assert.doesNotMatch(bundle, /15\.8\.4/);
 });
+
+test('Android dashboard attention panel keeps readable contrast in dark and light themes', () => {
+  assert.match(bundle, /id="todayAttentionPanel"/);
+  const styleStart = bundle.indexOf('<style id="appforge-dashboard-contrast-fix">');
+  const firstScript = bundle.indexOf('<script');
+  assert.ok(styleStart >= 0, 'Dashboard contrast CSS must exist in the generated Android bundle.');
+  assert.ok(styleStart < firstScript, 'Dashboard contrast CSS must be a real stylesheet before scripts, not text inside a JavaScript template.');
+  assert.match(bundle, /#page-dashboard #todayAttentionPanel #attention \.pills span/);
+  assert.match(bundle, /background:var\(--p2\)!important;color:var\(--t\)!important/);
+  assert.match(bundle, /body\.light\[data-theme="light"\]/);
+  assert.match(bundle, /@media\(max-width:600px\)/);
+});
+

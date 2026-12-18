@@ -40,12 +40,12 @@ jobs:
         run: |
           mkdir -p release-output
           cd dist
-          zip -qr ../release-output/AppForge-Studio-15.8.10-HTML.zip .
-          test -s ../release-output/AppForge-Studio-15.8.10-HTML.zip
+          zip -qr ../release-output/AppForge-Studio-15.8.11-HTML.zip .
+          test -s ../release-output/AppForge-Studio-15.8.11-HTML.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: AppForge-Studio-15.8.10-HTML
-          path: release-output/AppForge-Studio-15.8.10-HTML.zip
+          name: AppForge-Studio-15.8.11-HTML
+          path: release-output/AppForge-Studio-15.8.11-HTML.zip
           if-no-files-found: error
           retention-days: 30
       - name: Check release signing secrets
@@ -72,15 +72,15 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon assembleApi29Release
           mkdir -p ../release-output
-          cp app/build/outputs/apk/api29/release/app-api29-release.apk ../release-output/AppForge-Studio-15.8.10-API29-Release.apk
+          cp app/build/outputs/apk/api29/release/app-api29-release.apk ../release-output/AppForge-Studio-15.8.11-API29-Release.apk
       - name: Verify signed API29 Release APK
         run: |
-          test -s release-output/AppForge-Studio-15.8.10-API29-Release.apk
-          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --verbose --print-certs release-output/AppForge-Studio-15.8.10-API29-Release.apk
+          test -s release-output/AppForge-Studio-15.8.11-API29-Release.apk
+          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --verbose --print-certs release-output/AppForge-Studio-15.8.11-API29-Release.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: AppForge-Studio-15.8.10-API29-Release
-          path: release-output/AppForge-Studio-15.8.10-API29-Release.apk
+          name: AppForge-Studio-15.8.11-API29-Release
+          path: release-output/AppForge-Studio-15.8.11-API29-Release.apk
           if-no-files-found: error
           retention-days: 30
   launch-smoke:
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: AppForge-Studio-15.8.10-API29-Release
+          name: AppForge-Studio-15.8.11-API29-Release
           path: release-output
       - name: Enable Android emulator hardware acceleration
         run: |
@@ -112,7 +112,7 @@ jobs:
           disable-animations: true
           disable-linux-hw-accel: false
           script: |
-            adb install -r release-output/AppForge-Studio-15.8.10-API29-Release.apk
+            adb install -r release-output/AppForge-Studio-15.8.11-API29-Release.apk
             adb shell am force-stop mg.appforge.studio
             adb shell am start -n mg.appforge.studio/.MainActivity
             sleep 25
@@ -132,7 +132,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AppForge-Studio-15.8.10-Android-${{ matrix.api-level }}-release-evidence
+          name: AppForge-Studio-15.8.11-Android-${{ matrix.api-level }}-release-evidence
           path: |
             appforge-smoke.png
             appforge-crash.log

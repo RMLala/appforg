@@ -1,6 +1,6 @@
 const fs=require('node:fs');
 const path=require('node:path');
-const esbuild=require('esbuild');
+const esbuild=require(path.join(__dirname,'..','.tools','esbuild','node_modules','esbuild'));
 const root=path.resolve(__dirname,'..');
 const source=path.join(root,'AppForge_Studio_V15_7_Questionnaire_Client.html');
 const businessSource=path.join(root,'modules/business-manager/index.html');

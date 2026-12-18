@@ -17,7 +17,7 @@ test('Android bundle contains the owner-only V3 licence and Cloud flow', () => {
   assert.match(bundle, /\/v1\/status/);
   assert.match(bundle, /\/v1\/cloud\/token/);
   assert.match(bundle, /\/v1\/cloud\/snapshot\?resource=default/);
-  assert.match(bundle, /licenseToken:owner\.licenseToken/);
+  assert.match(bundle, /licenseToken:\s*owner\.licenseToken/);
 });
 
 test('Android bundle does not expose the retired email/password organization Cloud flow', () => {
@@ -38,7 +38,7 @@ test('Studio version, About page and Android metadata are synchronized', () => {
   assert.match(gradle, /versionName\s+"15\.8\.11"/);
   assert.match(bundle, /<dt>Version<\/dt><dd>15\.8\.11<\/dd>/);
   assert.match(bundle, /Mise à jour du code<\/dt><dd>18 décembre 2026<\/dd>/);
-  assert.match(bundle, /getStatus\(\)\{return \{connected:/);
+  assert.match(bundle, /getStatus\(\)\s*\{\s*return\s*\{\s*connected:/);
   assert.doesNotMatch(bundle, /15\.8\.4/);
 });
 
@@ -47,8 +47,8 @@ test('Android WebView runtime diagnostics are installed before application scrip
   const firstApplicationScript = bundle.indexOf('<script', bundle.indexOf('</head>'));
   assert.ok(diagnosticStart >= 0, 'Early WebView diagnostics must be included in the Android bundle.');
   assert.ok(diagnosticStart < firstApplicationScript, 'Runtime diagnostics must be registered before application scripts.');
-  assert.match(bundle, /addEventListener\('error'/);
-  assert.match(bundle, /addEventListener\('unhandledrejection'/);
+  assert.match(bundle, /addEventListener\(["']error["']/);
+  assert.match(bundle, /addEventListener\(["']unhandledrejection["']/);
 });
 
 test('External Android JavaScript modules are transpiled for WebView 74', () => {

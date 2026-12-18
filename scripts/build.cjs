@@ -109,11 +109,17 @@ const dist=path.join(root,'dist');
 fs.mkdirSync(dist,{recursive:true});
 fs.writeFileSync(path.join(dist,'index.html'),studioHtml);
 fs.writeFileSync(path.join(dist,'PromptiPro.html'),prompti);
-fs.copyFileSync(path.join(root,'node_modules/@capacitor/core/dist/capacitor.js'),path.join(dist,'capacitor.js'));
+function transpileJsFile(input,output,label){
+ const code=fs.readFileSync(input,'utf8');
+ const transformed=esbuild.transformSync(code,{loader:'js',target:'chrome74',legalComments:'none',sourcefile:label+'.js'});
+ fs.mkdirSync(path.dirname(output),{recursive:true});
+ fs.writeFileSync(output,transformed.code);
+ console.log(label+': external JavaScript transpiled for Chrome/WebView 74.');
+}
+transpileJsFile(path.join(root,'node_modules/@capacitor/core/dist/capacitor.js'),path.join(dist,'capacitor.js'),'Capacitor bridge');
 const sdk=path.join(root,'cloud/license-worker/client/appforge-cloud-sync.js');
 const sdkOut=path.join(dist,'cloud/license-worker/client/appforge-cloud-sync.js');
-fs.mkdirSync(path.dirname(sdkOut),{recursive:true});
-fs.copyFileSync(sdk,sdkOut);
+transpileJsFile(sdk,sdkOut,'AppForge Cloud SDK');
 fs.copyFileSync(path.join(root,'cloud/license-worker/README.md'),path.join(dist,'cloud/license-worker/README.md'));
 // Keep the original same-origin module route inside the Android/web bundle for storage continuity and rollback.
 const businessDest=path.join(dist,'modules/business-manager/index.html');

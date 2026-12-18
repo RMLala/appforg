@@ -75,7 +75,7 @@ function transpileEmbeddedQuestionnaire(html){
   catch(error){throw new Error('CRM questionnaire HTML template string is invalid: '+error.message);}
   questionnaire=questionnaire.replace('</head>',webViewCompatibilityTag+'</head>');
   questionnaire=transpileInlineScripts(questionnaire,'CRM questionnaire');
-  const encoded=JSON.stringify(questionnaire).slice(1,-1);
+  const encoded=JSON.stringify(questionnaire).slice(1,-1).replace(/</g,'\\u003c').replace(/>/g,'\\u003e').replace(/&/g,'\\u0026');
   html=html.slice(0,valueStart)+encoded+html.slice(valueEnd);
   cursor=valueStart+encoded.length+endMarker.length;
   count++;

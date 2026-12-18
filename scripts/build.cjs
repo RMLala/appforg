@@ -25,7 +25,7 @@ const capacitorTag='<script src="capacitor.js"></script><script>if(window.Capaci
 function transpileInlineScripts(html,label){
  let cursor=0,index=0,count=0,output='';
  const lower=html.toLowerCase();
- const openTag=/<script\\b/ig;
+ const openTag=/<script\b/ig;
  while(true){
   openTag.lastIndex=cursor;
   const match=openTag.exec(html);
@@ -40,8 +40,8 @@ function transpileInlineScripts(html,label){
   const code=html.slice(tagEnd+1,close);
   index++;
   let block=html.slice(open,closeEnd+1);
-  if(!/\\bsrc\\s*=/i.test(attributes)&&code.trim()){
-   const typeMatch=attributes.match(/\\btype\\s*=\\s*["']([^"']+)["']/i);
+  if(!/\bsrc\s*=/i.test(attributes)&&code.trim()){
+   const typeMatch=attributes.match(/\btype\s*=\s*["']([^"']+)["']/i);
    const type=typeMatch?typeMatch[1].toLowerCase():'text/javascript';
    if(type==='text/javascript'||type==='application/javascript'||type==='text/ecmascript'||type==='application/ecmascript'||type==='module'){
     try{

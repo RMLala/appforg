@@ -53,9 +53,9 @@ test('Android WebView runtime diagnostics are installed before application scrip
 test('Android dashboard attention panel keeps readable contrast in dark and light themes', () => {
   assert.match(bundle, /id="todayAttentionPanel"/);
   const styleStart = bundle.indexOf('<style id="appforge-dashboard-contrast-fix">');
-  const firstScript = bundle.indexOf('<script');
+  const firstApplicationScript = bundle.indexOf('<script src="capacitor.js">');
   assert.ok(styleStart >= 0, 'Dashboard contrast CSS must exist in the generated Android bundle.');
-  assert.ok(styleStart < firstScript, 'Dashboard contrast CSS must be a real stylesheet before scripts, not text inside a JavaScript template.');
+  assert.ok(firstApplicationScript > 0 && styleStart < firstApplicationScript, 'Dashboard contrast CSS must be a real stylesheet before Capacitor and application scripts, not text inside a JavaScript template.');
   assert.match(bundle, /#page-dashboard #todayAttentionPanel #attention \.pills span/);
   assert.match(bundle, /background:var\(--p2\)!important;color:var\(--t\)!important/);
   assert.match(bundle, /body\.light\[data-theme="light"\]/);

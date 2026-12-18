@@ -48,8 +48,8 @@ if(!businessHtml.toLowerCase().includes('<html')||!businessHtml.toLowerCase().in
 const businessMenuAnchor='<div class="bm-more-menu hidden" id="bmMoreMenu" role="menu">';
 if(!businessHtml.includes(businessMenuAnchor))throw new Error('Business Manager navigation anchor missing');
 const studioReturn='<a id="ultimate-studio-home" href="#" role="menuitem" style="display:block;padding:11px 12px;color:inherit;text-decoration:none;font-size:13px" onclick="event.preventDefault();window.parent.postMessage({type:\'appforge-ultimate-studio-home\'},\'*\')">✦ AppForge Studio Ultimate</a>';
-const bundledBusinessHtml=businessHtml.replace(businessMenuAnchor,businessMenuAnchor+studioReturn);
-const safeBusinessHtml=JSON.stringify(transpileInlineScripts(bundledBusinessHtml,'Business Manager')).replace(/</g,'\\\\u003c').replace(/>/g,'\\\\u003e').replace(/&/g,'\\\\u0026');
+const bundledBusinessHtml=transpileInlineScripts(businessHtml.replace(businessMenuAnchor,businessMenuAnchor+studioReturn),'Business Manager');
+const safeBusinessHtml=JSON.stringify(bundledBusinessHtml).replace(/</g,'\\\\u003c').replace(/>/g,'\\\\u003e').replace(/&/g,'\\\\u0026');
 const navAnchor='<aside class="nav" id="mainNav" aria-label="Menu principal">';
 if(!studioHtml.includes(navAnchor))throw new Error('Studio navigation anchor missing: refusing incomplete integration');
 const launchMarkup='<div class="nav-label" id="ultimate-business-label">APPFORGE STUDIO ULTIMATE</div><button type="button" class="ultimate-business-launcher" id="ultimate-business-launcher" aria-controls="ultimate-business-frame" aria-label="Ouvrir le module Business Manager">▣ &nbsp; Business Manager</button>';
@@ -74,5 +74,5 @@ fs.copyFileSync(path.join(root,'cloud/license-worker/README.md'),path.join(dist,
 // Keep the original same-origin module route inside the Android/web bundle for storage continuity and rollback.
 const businessDest=path.join(dist,'modules/business-manager/index.html');
 fs.mkdirSync(path.dirname(businessDest),{recursive:true});
-fs.writeFileSync(businessDest,transpileInlineScripts(bundledBusinessHtml,'Business Manager'));
+fs.writeFileSync(businessDest,bundledBusinessHtml);
 console.log('AppForge Studio Ultimate 15.8.11 : application générée avec compatibilité Android WebView 74.');

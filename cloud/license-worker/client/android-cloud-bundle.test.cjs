@@ -41,6 +41,15 @@ test('Studio version, About page and Android metadata are synchronized', () => {
   assert.doesNotMatch(bundle, /15\.8\.4/);
 });
 
+test('Android WebView runtime diagnostics are installed before application scripts', () => {
+  const diagnosticStart = bundle.indexOf('<script id="appforge-runtime-diagnostics">');
+  const firstApplicationScript = bundle.indexOf('<script', bundle.indexOf('</head>'));
+  assert.ok(diagnosticStart >= 0, 'Early WebView diagnostics must be included in the Android bundle.');
+  assert.ok(diagnosticStart < firstApplicationScript, 'Runtime diagnostics must be registered before application scripts.');
+  assert.match(bundle, /addEventListener\('error'/);
+  assert.match(bundle, /addEventListener\('unhandledrejection'/);
+});
+
 test('Android dashboard attention panel keeps readable contrast in dark and light themes', () => {
   assert.match(bundle, /id="todayAttentionPanel"/);
   const styleStart = bundle.indexOf('<style id="appforge-dashboard-contrast-fix">');

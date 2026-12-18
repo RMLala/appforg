@@ -61,6 +61,10 @@ test('External Android JavaScript modules are transpiled for WebView 74', () => 
   assert.match(buildScript, /target:'chrome74'/);
 });
 
+test('Studio bootstrap script is transpiled rather than left with optional chaining', () => {
+  assert.doesNotMatch(bundle, /window\\.Capacitor\\?\\.registerPlugin/);
+});
+
 test('Android API29 WebView 74 compatibility is built into all delivered HTML modules', () => {
   const compatibility = bundle.indexOf('<script id="appforge-webview-compatibility">');
   const capacitor = bundle.indexOf('<script src="capacitor.js">');

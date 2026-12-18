@@ -23,23 +23,67 @@ const webViewCompatibilityTag=`<script id="appforge-webview-compatibility">
 </script>`;
 const capacitorTag='<script src="capacitor.js"></script><script>if(window.Capacitor?.registerPlugin)document.documentElement.style.visibility="hidden"</script>';
 function transpileInlineScripts(html,label){
- let index=0,count=0;
- const result=html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi,(full,attributes,code)=>{
+ let cursor=0,index=0,count=0,output='';
+ const lower=html.toLowerCase();
+ const openTag=/<script\\b/ig;
+ while(true){
+  openTag.lastIndex=cursor;
+  const match=openTag.exec(html);
+  if(!match)break;
+  const open=match.index,tagEnd=html.indexOf('>',open);
+  if(tagEnd<0)throw new Error(label+' has an unterminated script opening tag.');
+  const close=lower.indexOf('</script',tagEnd+1);
+  if(close<0)throw new Error(label+' has an unclosed script block.');
+  const closeEnd=html.indexOf('>',close);
+  if(closeEnd<0)throw new Error(label+' has an invalid script closing tag.');
+  const attributes=html.slice(open+7,tagEnd);
+  const code=html.slice(tagEnd+1,close);
   index++;
-  if(/\bsrc\s*=/i.test(attributes)||!code.trim())return full;
-  const typeMatch=attributes.match(/\btype\s*=\s*["']([^"']+)["']/i);
-  const type=typeMatch?typeMatch[1].toLowerCase():'text/javascript';
-  if(type!=='text/javascript'&&type!=='application/javascript'&&type!=='text/ecmascript'&&type!=='application/ecmascript'&&type!=='module')return full;
-  try{
-   const transformed=esbuild.transformSync(code,{loader:'js',target:'chrome74',legalComments:'none',sourcefile:label+'-inline-'+index+'.js'});
-   count++;
-   return '<script'+attributes+'>'+transformed.code+'</script>';
-  }catch(error){throw new Error(label+' inline script #'+index+' is not valid/transpilable for WebView 74: '+error.message);}
- });
+  let block=html.slice(open,closeEnd+1);
+  if(!/\\bsrc\\s*=/i.test(attributes)&&code.trim()){
+   const typeMatch=attributes.match(/\\btype\\s*=\\s*["']([^"']+)["']/i);
+   const type=typeMatch?typeMatch[1].toLowerCase():'text/javascript';
+   if(type==='text/javascript'||type==='application/javascript'||type==='text/ecmascript'||type==='application/ecmascript'||type==='module'){
+    try{
+     const transformed=esbuild.transformSync(code,{loader:'js',target:'chrome74',legalComments:'none',sourcefile:label+'-inline-'+index+'.js'});
+     block='<script'+attributes+'>'+transformed.code+'</script>';
+     count++;
+    }catch(error){throw new Error(label+' inline script #'+index+' is not valid/transpilable for WebView 74: '+error.message);}
+   }
+  }
+  output+=html.slice(cursor,open)+block;
+  cursor=closeEnd+1;
+ }
+ output+=html.slice(cursor);
  console.log(label+': '+count+' inline scripts transpiled for Chrome/WebView 74.');
- return result;
+ return output;
+}
+function transpileEmbeddedQuestionnaire(html){
+ const marker='const CRM_QUESTIONNAIRE_TEMPLATE = "';
+ const endMarker='";\\nconst crmQEsc';
+ let cursor=0,count=0;
+ while(true){
+  const markerAt=html.indexOf(marker,cursor);
+  if(markerAt<0)break;
+  const valueStart=markerAt+marker.length;
+  const valueEnd=html.indexOf(endMarker,valueStart);
+  if(valueEnd<0)throw new Error('CRM questionnaire HTML template string is not properly terminated.');
+  const literal=html.slice(valueStart,valueEnd);
+  let questionnaire;
+  try{questionnaire=JSON.parse('"'+literal+'"');}
+  catch(error){throw new Error('CRM questionnaire HTML template string is invalid: '+error.message);}
+  questionnaire=questionnaire.replace('</head>',webViewCompatibilityTag+'</head>');
+  questionnaire=transpileInlineScripts(questionnaire,'CRM questionnaire');
+  const encoded=JSON.stringify(questionnaire).slice(1,-1);
+  html=html.slice(0,valueStart)+encoded+html.slice(valueEnd);
+  cursor=valueStart+encoded.length+endMarker.length;
+  count++;
+ }
+ console.log('CRM questionnaire templates prepared for WebView 74: '+count+'.');
+ return html;
 }
 let studioHtml=fs.readFileSync(source,'utf8').replace('</head>',webViewCompatibilityTag+capacitorTag+'</head>');
+studioHtml=transpileEmbeddedQuestionnaire(studioHtml);
 const titleStart=studioHtml.indexOf('<title>');const titleEnd=studioHtml.indexOf('</title>',titleStart);if(titleStart<0||titleEnd<0)throw new Error('Studio title missing');studioHtml=studioHtml.slice(0,titleStart)+'<title>AppForge Studio Ultimate — 15.8.11</title>'+studioHtml.slice(titleEnd+8);
 studioHtml=studioHtml.replace('<h1>AppForge <span style="color:var(--b)">V15.8</span></h1>','<h1>AppForge <span style="color:var(--b)">Studio Ultimate</span></h1>');
 let prompti=fs.readFileSync(path.join(root,'PromptiPro.html'),'utf8').replace('</head>',webViewCompatibilityTag+capacitorTag+'</head>');

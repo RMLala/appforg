@@ -34,8 +34,8 @@ test('Android bundle retains migration cleanup for the retired owner credential 
 test('Studio version, About page and Android metadata are synchronized', () => {
   assert.equal(packageJson.version, '15.8.10');
   assert.match(gradle, /versionCode\s+172/);
-  assert.match(gradle, /versionName\s+"15\.8\.9"/);
-  assert.match(bundle, /<dt>Version<\/dt><dd>15\.8\.9<\/dd>/);
+  assert.match(gradle, /versionName\s+"15\.8\.10"/);
+  assert.match(bundle, /<dt>Version<\/dt><dd>15\.8\.10<\/dd>/);
   assert.match(bundle, /Mise à jour du code<\/dt><dd>18 décembre 2026<\/dd>/);
   assert.match(bundle, /getStatus\(\)\{return \{connected:/);
   assert.doesNotMatch(bundle, /15\.8\.4/);

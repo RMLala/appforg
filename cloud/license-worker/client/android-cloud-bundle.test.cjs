@@ -9,6 +9,7 @@ const bundlePath = path.join(__dirname, '../../../android/app/src/main/assets/pu
 const bundle = fs.readFileSync(bundlePath, 'utf8');
 const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../package.json'), 'utf8'));
 const gradle = fs.readFileSync(path.join(__dirname, '../../../android/app/build.gradle'), 'utf8');
+const buildScript = fs.readFileSync(path.join(__dirname, '../../../scripts/build.cjs'), 'utf8');
 
 test('Android bundle contains the owner-only V3 licence and Cloud flow', () => {
   assert.match(bundle, /https:\/\/appforge-license-api\.lalainaadclick\.workers\.dev/);
@@ -48,6 +49,18 @@ test('Android WebView runtime diagnostics are installed before application scrip
   assert.ok(diagnosticStart < firstApplicationScript, 'Runtime diagnostics must be registered before application scripts.');
   assert.match(bundle, /addEventListener\('error'/);
   assert.match(bundle, /addEventListener\('unhandledrejection'/);
+});
+
+test('Android API29 WebView 74 compatibility is built into all delivered HTML modules', () => {
+  const compatibility = bundle.indexOf('<script id="appforge-webview-compatibility">');
+  const capacitor = bundle.indexOf('<script src="capacitor.js">');
+  assert.ok(compatibility >= 0 && compatibility < capacitor, 'Compatibility polyfills must execute before Capacitor and application scripts.');
+  assert.match(bundle, /replaceChildren/);
+  assert.match(bundle, /structuredClone/);
+  assert.match(bundle, /replaceAll/);
+  assert.match(bundle, /randomUUID/);
+  assert.match(buildScript, /target:'chrome74'/);
+  assert.match(buildScript, /transpileInlineScripts/);
 });
 
 test('Android dashboard attention panel keeps readable contrast in dark and light themes', () => {

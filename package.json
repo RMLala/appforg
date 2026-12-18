@@ -1,9 +1,10 @@
 {
   "name": "appforge-studio",
-  "version": "15.8.10",
+  "version": "15.8.11",
   "private": true,
   "description": "AppForge Studio Android",
   "scripts": {
+    "prebuild": "npm install --no-save --package-lock=false esbuild@0.25.12",
     "build": "node scripts/build.cjs",
     "test:cloud": "node --test cloud/license-worker/client/*.test.cjs",
     "sync": "npm run build && cap sync android",

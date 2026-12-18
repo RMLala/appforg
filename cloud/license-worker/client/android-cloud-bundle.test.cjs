@@ -40,3 +40,13 @@ test('Studio version, About page and Android metadata are synchronized', () => {
   assert.match(bundle, /getStatus\(\)\{return \{connected:/);
   assert.doesNotMatch(bundle, /15\.8\.4/);
 });
+
+test('Android dashboard attention panel keeps readable contrast in dark and light themes', () => {
+  assert.match(bundle, /id="todayAttentionPanel"/);
+  assert.match(bundle, /id="appforge-dashboard-contrast-fix"/);
+  assert.match(bundle, /#page-dashboard #todayAttentionPanel #attention \.pills span/);
+  assert.match(bundle, /background:var\(--p2\)!important;color:var\(--t\)!important/);
+  assert.match(bundle, /body\.light\[data-theme="light"\]/);
+  assert.match(bundle, /@media\(max-width:600px\)/);
+});
+

@@ -51,6 +51,15 @@ test('Android WebView runtime diagnostics are installed before application scrip
   assert.match(bundle, /addEventListener\('unhandledrejection'/);
 });
 
+test('External Android JavaScript modules are transpiled for WebView 74', () => {
+  const publicRoot = path.join(__dirname, '../../../android/app/src/main/assets/public');
+  const capacitor = fs.readFileSync(path.join(publicRoot, 'capacitor.js'), 'utf8');
+  const cloudSdk = fs.readFileSync(path.join(publicRoot, 'cloud/license-worker/client/appforge-cloud-sync.js'), 'utf8');
+  assert.doesNotMatch(capacitor, /\\?\\./, 'Capacitor bridge must not contain optional chaining syntax.');
+  assert.doesNotMatch(cloudSdk, /\\?\\./, 'Cloud SDK must not contain optional chaining syntax.');
+  assert.match(cloudSdk, /function/);
+});
+
 test('Android API29 WebView 74 compatibility is built into all delivered HTML modules', () => {
   const compatibility = bundle.indexOf('<script id="appforge-webview-compatibility">');
   const capacitor = bundle.indexOf('<script src="capacitor.js">');

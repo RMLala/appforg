@@ -60,7 +60,7 @@ function transpileInlineScripts(html,label){
 }
 function transpileEmbeddedQuestionnaire(html){
  const marker='const CRM_QUESTIONNAIRE_TEMPLATE = "';
- const endMarker='";\\nconst crmQEsc';
+ const endMarker='";\nconst crmQEsc';
  let cursor=0,count=0;
  while(true){
   const markerAt=html.indexOf(marker,cursor);

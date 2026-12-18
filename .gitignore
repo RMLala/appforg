@@ -13,3 +13,6 @@ keystore.properties
 *.iml
 .openai/
 .DS_Store
+
+# Temporary pinned HTML compatibility compiler
+.tools/

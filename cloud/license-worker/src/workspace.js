@@ -280,7 +280,7 @@ async function acceptInvitation(req, env) {
         FROM workspaces w
         JOIN licenses l ON l.id=w.license_id AND l.product_id=w.product_id
         JOIN product_cloud_policies cp ON cp.product_id=w.product_id
-        WHERE w.id=? AND w.status='active'
+        WHERE w.id=? AND w.status='active' AND l.license_mode='collaborative'
           AND NOT EXISTS (SELECT 1 FROM workspace_users u WHERE u.workspace_id=w.id AND u.email_normalized=?)
           AND EXISTS (SELECT 1 FROM workspace_invitations i WHERE i.id=? AND i.workspace_id=w.id
             AND i.token_hash=? AND i.status='pending' AND i.expires_at>?)
@@ -297,7 +297,7 @@ async function acceptInvitation(req, env) {
         JOIN product_cloud_policies cp ON cp.product_id=w.product_id
         WHERE i.id=? AND i.token_hash=? AND i.status='pending' AND i.expires_at>?
           AND w.status='active' AND l.status='active' AND l.paid_confirmed=1
-          AND l.cloud_enabled=1 AND p.status='active' AND cp.cloud_enabled=1
+          AND l.license_mode='collaborative' AND l.cloud_enabled=1 AND p.status='active' AND cp.cloud_enabled=1
           AND cp.collaboration_enabled=1 AND cp.workspace_enabled=1
           AND (l.expires_at IS NULL OR l.expires_at>?)
           AND EXISTS (SELECT 1 FROM activations a WHERE a.license_id=w.license_id AND a.installation_hash=?)

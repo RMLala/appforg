@@ -103,6 +103,25 @@ test('Commercial license modes are explicit and OWNER MASTER is lifetime with cr
       assert.equal(response.status, 200, adminPath + ' should accept OWNER MASTER');
     }
 
+    const normal = await s.admin('/admin/licenses', 'POST', {
+      productId: 'APPFORGE-STUDIO', customerName: 'Ordinary customer',
+      paymentReference: 'SYNTHETIC-NOT-MVOLA', paymentConfirmed: true,
+      plan: 'annual', licenseMode: 'individual', maxDevices: 2
+    });
+    assert.equal(normal.status, 201);
+    const normalInstall = 'ordinary-license-device-0002';
+    const normalActivation = await s.call('/v1/activate', 'POST', {
+      productId: 'APPFORGE-STUDIO', code: normal.body.code, installationId: normalInstall
+    });
+    assert.equal(normalActivation.status, 200);
+    const deniedAdmin = await worker.fetch(new Request('https://qa.test/admin/licenses', {
+      headers: {
+        'X-AppForge-Owner-Token': normalActivation.body.token,
+        'X-AppForge-Installation-ID': normalInstall
+      }
+    }), s.env);
+    assert.equal(deniedAdmin.status, 401);
+
     const forbiddenWrongProduct = await s.admin('/admin/licenses', 'POST', {
       productId: 'CPV-HEBDO', customerName: 'Wrong owner',
       paymentReference: 'OWNER-TEST', plan: 'owner', maxDevices: 10

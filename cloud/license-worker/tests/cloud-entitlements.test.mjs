@@ -1,7 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import fs from 'node:fs';
 const {default:worker}=await import('../src/index.js');
 async function fixture(){const sql=new DatabaseSync(':memory:');const dir=new URL('../migrations/',import.meta.url);for(const file of fs.readdirSync(dir).filter(f=>f.endsWith('.sql')).sort())sql.exec(fs.readFileSync(new URL(file,dir),'utf8'));const DB={prepare(q){let b=[];return{bind(...v){b=v;return this},async first(){return sql.prepare(q).get(...b)||null},async all(){return{results:sql.prepare(q).all(...b)}},async run(){return{meta:{changes:Number(sql.prepare(q).run(...b).changes)}}}}},async batch(items){return Promise.all(items.map(x=>x.run()))}};const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);const env={DB,ADMIN_API_TOKEN:crypto.randomUUID(),CODE_HASH_PEPPER:crypto.randomUUID(),LICENSE_SIGNING_PRIVATE_JWK:JSON.stringify(await crypto.subtle.exportKey('jwk',keys.privateKey)),BM_OWNER_PRODUCT_ID:'APPFORGE-STUDIO'};
-const call=async(path,method='GET',body,token)=>{const r=await worker.fetch(new Request('https://qa.test'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})}),env);return{status:r.status,body:await r.json()}};const admin=(p,m,b)=>call(p,m,b,env.ADMIN_API_TOKEN);await admin('/admin/apps','POST',{productId:'CPV-HEBDO',name:'Synthetic CPV fixture'});const create=async(maxDevices=2)=>{const r=await admin('/admin/licenses','POST',{productId:'CPV-HEBDO',customerName:'Synthetic QA no real payment',paymentReference:'SYNTHETIC-NOT-MVOLA',paymentConfirmed:true,plan:'annual',maxDevices});assert.equal(r.status,201);return r.body};const activate=(l,device)=>call('/v1/activate','POST',{productId:'CPV-HEBDO',code:l.code,installationId:device});return{sql,call,admin,create,activate};}
+const call=async(path,method='GET',body,token)=>{const r=await worker.fetch(new Request('https://qa.test'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})}),env);return{status:r.status,body:await r.json()}};const admin=(p,m,b)=>call(p,m,b,env.ADMIN_API_TOKEN);await admin('/admin/apps','POST',{productId:'CPV-HEBDO',name:'Synthetic CPV fixture'});const create=async(maxDevices=2)=>{const r=await admin('/admin/licenses','POST',{productId:'CPV-HEBDO',customerName:'Synthetic QA no real payment',paymentReference:'SYNTHETIC-NOT-MVOLA',paymentConfirmed:true,plan:'annual',maxDevices});assert.equal(r.status,201);return r.body};const activate=(l,device)=>call('/v1/activate','POST',{productId:'CPV-HEBDO',code:l.code,installationId:device});return{sql,env,call,admin,create,activate};}
 const path=resource=>'/v1/cloud/snapshot?resource='+resource;
 test('Per-license Cloud permissions, atomic storage and daily request quotas, expiry and isolation (synthetic SQLite)',async()=>{const s=await fixture();try{const l=await s.create(),activation=await s.activate(l,'synthetic-authorized-device');assert.equal(activation.status,200);const token=activation.body.cloudAccess.token;
 const quota=await s.admin('/admin/licenses/'+l.id+'/cloud','PATCH',{enabled:true,maxBytes:1024,requestsDay:100});assert.equal(quota.status,200);
@@ -99,15 +99,8 @@ test('Commercial license modes are explicit and OWNER MASTER is lifetime with cr
       'X-AppForge-Installation-ID': installationId
     };
     for (const adminPath of ['/admin/licenses', '/admin/apps', '/admin/apps/CPV-HEBDO/features']) {
-      const response = await worker.fetch(new Request('https://qa.test' + adminPath, { headers: ownerAdminHeaders }), {
-        DB: { prepare(q) { let b=[]; return { bind(...v){b=v;return this;}, async first(){return s.sql.prepare(q).get(...b)||null;}, async all(){return {results:s.sql.prepare(q).all(...b)};}, async run(){return {meta:{changes:Number(s.sql.prepare(q).run(...b).changes)}};} }; }, async batch(items){return Promise.all(items.map(x=>x.run()));} },
-        ADMIN_API_TOKEN: 'different-secret',
-        CODE_HASH_PEPPER: 'test',
-        LICENSE_SIGNING_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify'])).privateKey)),
-        BM_OWNER_PRODUCT_ID: 'APPFORGE-STUDIO'
-      });
-      // This isolated env intentionally has a different signing key; use the actual fixture env below instead.
-      assert.equal(response.status, 401);
+      const response = await worker.fetch(new Request('https://qa.test' + adminPath, { headers: ownerAdminHeaders }), s.env);
+      assert.equal(response.status, 200, adminPath + ' should accept OWNER MASTER');
     }
 
     const forbiddenWrongProduct = await s.admin('/admin/licenses', 'POST', {

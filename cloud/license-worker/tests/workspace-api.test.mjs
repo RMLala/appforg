@@ -398,6 +398,31 @@ test('workspace API supports one shared licence, named users and shared revision
     const isolatedData = await isolatedRead.json();
     assert.equal(isolatedData.revision, 0);
     assert.equal(isolatedData.snapshot, null);
+
+    // Product collaboration policy cannot upgrade an individual commercial licence.
+    const individualProductId = 'INDIVIDUAL-TEST';
+    const individualLicenseId = 'license-individual-workspace';
+    const individualInstallationHash = await sha256('individual-installation-device-0006');
+    db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
+      .run(individualProductId, 'Individual test', 'active', timestamp);
+    db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-INDIVIDUAL',?,1)")
+      .run(individualLicenseId, individualProductId, 'Individual customer', '', 'test-individual-hash', timestamp);
+    db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
+      .run(individualLicenseId, individualInstallationHash, timestamp, timestamp);
+    db.prepare("INSERT INTO product_cloud_policies(product_id,cloud_enabled,collaboration_enabled,max_users,max_devices,workspace_enabled,updated_at,updated_by) VALUES(?,1,1,5,5,1,?,'test')")
+      .run(individualProductId, timestamp);
+    const individualCloudToken = await signedCloudToken(pair.privateKey, {
+      v: 1, kind: 'cloud', scope: 'license', product: individualProductId, access: individualLicenseId,
+      install: individualInstallationHash, iat: timestamp, exp: new Date(Date.now() + 3600000).toISOString()
+    });
+    const deniedIndividualBootstrap = await handleWorkspace(
+      request('/v1/workspace/bootstrap', 'POST', {
+        workspaceName: 'Must stay individual', ownerName: 'Individual owner',
+        username: 'individual1', password: 'Individual-Strong-Workspace-2026'
+      }, individualCloudToken),
+      env, new URL('https://worker.test/v1/workspace/bootstrap')
+    );
+    assert.equal(deniedIndividualBootstrap.status, 403);
   } finally {
     db.close();
   }

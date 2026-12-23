@@ -73,7 +73,7 @@ test('workspace API supports one shared licence, named users and shared revision
   const timestamp = new Date().toISOString();
   db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
     .run(productId, 'CPV test', 'active', timestamp);
-  db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY',?,1)")
+  db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled,license_mode) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY',?,1,'collaborative')")
     .run(licenseId, productId, 'Synthetic customer', '', 'test-only-code-hash', timestamp);
   db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
     .run(licenseId, installationHash, timestamp, timestamp);
@@ -367,7 +367,7 @@ test('workspace API supports one shared licence, named users and shared revision
     const otherInstallationHash = await sha256('other-installation-device-0002');
     db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
       .run(secondProductId, 'Other test', 'active', timestamp);
-    db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY-2',?,1)")
+    db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,cloud_enabled,license_mode) VALUES(?,?,?,?,?,'active',1,'annual',5,NULL,'TEST-ONLY-2',?,1,'collaborative')")
       .run(secondLicenseId, secondProductId, 'Other synthetic customer', '', 'test-only-code-hash-2', timestamp);
     db.prepare("INSERT INTO activations(license_id,installation_hash,activated_at,last_seen) VALUES(?,?,?,?)")
       .run(secondLicenseId, otherInstallationHash, timestamp, timestamp);

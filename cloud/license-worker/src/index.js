@@ -293,7 +293,7 @@ async function activate(req, env) {
   const usage = await dailyUsage(env, true, "activation");
   const codeHash = await digest(`${env.CODE_HASH_PEPPER || ""}:${code}`);
   const ip = req.headers.get("CF-Connecting-IP") || "unknown";
-  const license = await env.DB.prepare("SELECT id,product_id,status,paid_confirmed,max_devices,expires_at FROM licenses WHERE product_id=? AND code_hash=?").bind(productId, codeHash).first();
+  const license = await env.DB.prepare("SELECT id,product_id,status,paid_confirmed,max_devices,expires_at,license_mode FROM licenses WHERE product_id=? AND code_hash=?").bind(productId, codeHash).first();
   if (!license || license.status !== "active" || !license.paid_confirmed) {
     const subject = await digest(`${env.CODE_HASH_PEPPER || ""}:${ip}:${productId}:${codeHash}`);
     const bucket = Math.floor(Date.now() / 900000);
@@ -318,7 +318,7 @@ async function activate(req, env) {
     await env.DB.prepare("UPDATE activations SET last_seen=? WHERE license_id=? AND installation_hash=?").bind(new Date().toISOString(), license.id, installationHash).run();
   }
   const token = await signedToken(env, { v: 1, app: productId, license: license.id, install: installationHash, iat: new Date().toISOString(), exp: license.expires_at || null });
-  return json({ ok: true, token, publicKey: await publicKey(env), cloudAccess: await issueCloudToken(env, productId, license.id, installationHash), offline: true });
+  return json({ ok: true, token, publicKey: await publicKey(env), licenseMode: license.license_mode || "individual", ownerMaster: license.license_mode === "owner_master", cloudAccess: await issueCloudToken(env, productId, license.id, installationHash), offline: true });
 }
 async function checkStatus(req, env) {
   const data = await body(req);

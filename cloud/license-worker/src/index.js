@@ -2,7 +2,7 @@ import { r2Files, r2Usage, hasR2 } from './r2-files.js';
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-AppForge-Expected-Revision",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, X-AppForge-Expected-Revision, X-AppForge-Owner-Token, X-AppForge-Installation-ID",
   "Access-Control-Max-Age": "86400",
   "Access-Control-Expose-Headers": "X-AppForge-Revision, X-AppForge-SHA256, Content-Length"
 };

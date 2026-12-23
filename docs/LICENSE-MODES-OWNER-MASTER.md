@@ -39,6 +39,7 @@ La formule commerciale reste indépendante : `monthly`, `annual`, `lifetime` (st
 La migration additive `0014_license_modes_owner_master.sql` :
 - ajoute `license_mode` avec une valeur par défaut `individual` ;
 - classe les licences historiques dont `license_type/plan = owner` en `owner_master` ;
+- conserve en `collaborative` les licences déjà rattachées à un Workspace existant ;
 - conserve les autres licences en `individual` ;
 - n'altère pas les dates d'expiration ni les données de paiement.
 

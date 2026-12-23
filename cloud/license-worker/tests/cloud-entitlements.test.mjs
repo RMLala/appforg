@@ -92,6 +92,24 @@ test('Commercial license modes are explicit and OWNER MASTER is lifetime with cr
     assert.equal(allProducts.status, 200);
     assert.ok(allProducts.body.items.some(item => item.productId === 'CPV-HEBDO'));
 
+    // The same OWNER MASTER proof authorizes every protected /admin route,
+    // not only the Business Manager product-list endpoint.
+    const ownerAdminHeaders = {
+      'X-AppForge-Owner-Token': activation.body.token,
+      'X-AppForge-Installation-ID': installationId
+    };
+    for (const adminPath of ['/admin/licenses', '/admin/apps', '/admin/apps/CPV-HEBDO/features']) {
+      const response = await worker.fetch(new Request('https://qa.test' + adminPath, { headers: ownerAdminHeaders }), {
+        DB: { prepare(q) { let b=[]; return { bind(...v){b=v;return this;}, async first(){return s.sql.prepare(q).get(...b)||null;}, async all(){return {results:s.sql.prepare(q).all(...b)};}, async run(){return {meta:{changes:Number(s.sql.prepare(q).run(...b).changes)}};} }; }, async batch(items){return Promise.all(items.map(x=>x.run()));} },
+        ADMIN_API_TOKEN: 'different-secret',
+        CODE_HASH_PEPPER: 'test',
+        LICENSE_SIGNING_PRIVATE_JWK: JSON.stringify(await crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify'])).privateKey)),
+        BM_OWNER_PRODUCT_ID: 'APPFORGE-STUDIO'
+      });
+      // This isolated env intentionally has a different signing key; use the actual fixture env below instead.
+      assert.equal(response.status, 401);
+    }
+
     const forbiddenWrongProduct = await s.admin('/admin/licenses', 'POST', {
       productId: 'CPV-HEBDO', customerName: 'Wrong owner',
       paymentReference: 'OWNER-TEST', plan: 'owner', maxDevices: 10

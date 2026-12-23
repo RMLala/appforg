@@ -14,7 +14,7 @@ const hex = bytes => [...new Uint8Array(bytes)].map(x => x.toString(16).padStart
 async function digest(value) { return hex(await crypto.subtle.digest("SHA-256", enc.encode(value))); }
 function safeEqual(a, b) { if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false; let diff = 0; for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i); return diff === 0; }
 function codeValue() { const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; const bytes = crypto.getRandomValues(new Uint8Array(20)); let out = ""; for (const byte of bytes) out += alphabet[byte & 31]; return `APF-${out.match(/.{1,5}/g).join("-")}`; }
-async function body(req) { try { return await req.json(); } catch { throw new Error("JSON invalide."); } }
+async function body(req) { try { return await req.json(); } catch { const err = new Error("JSON invalide."); err.status = 400; throw err; } }
 function validId(v) { return typeof v === "string" && /^[A-Z0-9_-]{3,40}$/.test(v); }
 async function signedToken(env, data) {
   const payload = b64u(enc.encode(JSON.stringify(data)));
@@ -228,7 +228,6 @@ async function cloudSnapshot(req, env, url) {
     const latest=await read();if(latest.revision!==d.expectedRevision)return json({conflict:true,...latest},409);
     return json({error:"Quota de stockage Cloud atteint."},413);
   }
-  if (!(write.meta?.changes > 0)) return json({ conflict: true, ...(await read()) }, 409);
   return json({ ok: true, resource, revision, updatedAt: now });
 }
 async function auth(req, env) {
@@ -273,7 +272,7 @@ async function startTrial(req, env) {
   const beforeUsage = await dailyUsage(env);
   if (beforeUsage.totalRequests >= beforeUsage.softLimit) return json({ error: "Limite quotidienne du service atteinte. Réessayez demain.", usage: beforeUsage }, 429);
   await dailyUsage(env, true, "trial");
-  const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND status='active'").bind(productId).first();
+  const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND status='active' AND product_id NOT IN (SELECT product_id FROM deleted_products)").bind(productId).first();
   if (!product) return json({ error: "Application inconnue ou inactive." }, 404);
   const installationHash = await digest(installationId), now = new Date();
   let trial = await env.DB.prepare("SELECT started_at,expires_at FROM trials WHERE product_id=? AND installation_hash=?").bind(productId, installationHash).first();
@@ -308,7 +307,7 @@ async function activate(req, env) {
     if ((attempt?.failures || 1) > 5) return json({ error: "Trop d’essais pour ce code. Attendez 15 minutes avant de recommencer." }, 429);
     return json({ error: "Code invalide, paiement non confirmé ou licence désactivée." }, 403);
   }
-  if (license.expires_at && new Date(license.expires_at).getTime() < Date.now()) return json({ error: "Cette licence a expiré." }, 403);
+  if (license.expires_at && Date.parse(license.expires_at) <= Date.now()) return json({ error: "Cette licence a expiré." }, 403);
   const installationHash = await digest(installationId);
   let productDeviceCap = 10;
   try {
@@ -358,9 +357,9 @@ async function checkStatus(req, env) {
     return json({ active: true, kind: "trial", licenseType: "trial", expiresAt: trial.expires_at, checkedAt: new Date().toISOString() });
   }
   if (typeof claims.license !== "string") return json({ active: false, invalid: true, error: "Cette preuve de licence ne correspond pas." }, 403);
-  const license = await env.DB.prepare("SELECT status,paid_confirmed,expires_at,COALESCE(license_type,plan) AS license_type,created_at,cloud_enabled FROM licenses WHERE id=? AND product_id=?").bind(claims.license, productId).first();
+  const license = await env.DB.prepare("SELECT status,paid_confirmed,expires_at,COALESCE(license_type,plan) AS license_type,license_mode,created_at,cloud_enabled FROM licenses WHERE id=? AND product_id=?").bind(claims.license, productId).first();
   if (!license || license.status !== "active" || !license.paid_confirmed) return json({ active: false, revoked: true, error: "Cette licence a été révoquée ou désactivée." }, 403);
-  if ((license.expires_at && new Date(license.expires_at).getTime() < Date.now()) || (claims.exp && Date.parse(claims.exp) < Date.now())) return json({ active: false, expired: true, error: "Cette licence a expiré." }, 403);
+  if ((license.expires_at && Date.parse(license.expires_at) <= Date.now()) || (claims.exp && Date.parse(claims.exp) <= Date.now())) return json({ active: false, expired: true, error: "Cette licence a expiré." }, 403);
   const activation = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(claims.license, installationHash).first();
   if (!activation) return json({ active: false, invalid: true, error: "Cette installation n’est plus autorisée." }, 403);
   return json({ active: true, kind: "license", licenseType: license.license_type || null, licenseMode: license.license_mode || "individual", ownerMaster: license.license_mode === "owner_master", licenseCreatedAt: license.created_at || null, expiresAt: license.expires_at || null, cloudEnabled: license.cloud_enabled === 1, checkedAt: new Date().toISOString() });
@@ -519,7 +518,7 @@ async function handle(req, env) {
     const d = await body(req), productId = String(d.productId || "").trim().toUpperCase(), customerName = String(d.customerName || "").trim(), owner = d.plan === "owner", internalTest = d.plan === "test_day", plan = ["test_day","monthly","annual","lifetime","owner"].includes(d.plan) ? d.plan : "", requestedMode = d.licenseMode == null ? "individual" : String(d.licenseMode), licenseMode = owner ? "owner_master" : requestedMode, paymentReference = String(d.paymentReference || "").trim(), maxDevices = Math.min(10, Math.max(1, Number(d.maxDevices) || 1));
     if (!validId(productId) || customerName.length < 2 || !plan || (owner ? paymentReference !== "OWNER-TEST" : internalTest ? paymentReference !== "INTERNAL-TEST" : (!paymentReference || d.paymentConfirmed !== true))) return json({ error: "Application, client, type de licence et référence valide sont obligatoires. Le paiement doit être confirmé pour une licence client." }, 400);
     if (!owner && !["individual", "collaborative"].includes(licenseMode)) return json({ error: "Mode de licence invalide : choisissez individual ou collaborative." }, 400);
-    const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND status='active'").bind(productId).first();
+    const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND status='active' AND product_id NOT IN (SELECT product_id FROM deleted_products)").bind(productId).first();
     if (!product) return json({ error: "Application inconnue ou inactive." }, 404);
     if (owner && productId !== String(env.BM_OWNER_PRODUCT_ID || "").trim().toUpperCase()) return json({ error: "La licence OWNER MASTER doit être rattachée au produit Business Manager principal." }, 400);
     if (licenseMode === "collaborative") {
@@ -565,4 +564,4 @@ async function handle(req, env) {
   }
   return json({ error: "Route inconnue." }, 404);
 }
-export default { async fetch(req, env) { try { return await handle(req, env); } catch (err) { return json({ error: "Erreur serveur. Vérifiez la configuration du service." }, 500); } } };
+export default { async fetch(req, env) { try { return await handle(req, env); } catch (err) { if (err?.status === 400) return json({ error: err.message || "Requête invalide." }, 400); return json({ error: "Erreur serveur. Vérifiez la configuration du service." }, 500); } } };

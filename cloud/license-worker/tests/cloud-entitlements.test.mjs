@@ -108,6 +108,13 @@ test('Commercial license modes are explicit and OWNER MASTER is lifetime with cr
       const response = await worker.fetch(new Request('https://qa.test' + adminPath, { headers: ownerAdminHeaders }), s.env);
       assert.equal(response.status, 200, adminPath + ' should accept OWNER MASTER');
     }
+    const ownerPreflight = await worker.fetch(new Request('https://qa.test/admin/licenses', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://business-manager.test', 'Access-Control-Request-Headers': 'x-appforge-owner-token,x-appforge-installation-id' }
+    }), s.env);
+    assert.equal(ownerPreflight.status, 204);
+    assert.match(ownerPreflight.headers.get('Access-Control-Allow-Headers') || '', /X-AppForge-Owner-Token/i);
+    assert.match(ownerPreflight.headers.get('Access-Control-Allow-Headers') || '', /X-AppForge-Installation-ID/i);
 
     const normal = await s.admin('/admin/licenses', 'POST', {
       productId: 'APPFORGE-STUDIO', customerName: 'Ordinary customer',

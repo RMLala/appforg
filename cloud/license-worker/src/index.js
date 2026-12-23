@@ -233,7 +233,14 @@ async function cloudSnapshot(req, env, url) {
 }
 async function auth(req, env) {
   const got = req.headers.get("Authorization") || "";
-  return safeEqual(got, `Bearer ${env.ADMIN_API_TOKEN || ""}`) && !!env.ADMIN_API_TOKEN;
+  if (safeEqual(got, `Bearer ${env.ADMIN_API_TOKEN || ""}`) && !!env.ADMIN_API_TOKEN) return true;
+  // OWNER MASTER may administer every product through the authenticated admin API.
+  // The signed licence proof and installation ID travel in dedicated headers, never in URLs.
+  const licenseToken = req.headers.get("X-AppForge-Owner-Token") || "";
+  const installationId = req.headers.get("X-AppForge-Installation-ID") || "";
+  if (!licenseToken || !installationId) return false;
+  const owner = await managerOwner({ licenseToken, installationId }, env);
+  return !owner.error;
 }
 async function managerOwner(data, env) {
   const expectedProduct = String(env.BM_OWNER_PRODUCT_ID || "").trim().toUpperCase();

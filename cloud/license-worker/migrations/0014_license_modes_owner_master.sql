@@ -13,3 +13,8 @@ END;
 
 CREATE INDEX IF NOT EXISTS idx_licenses_mode_status
   ON licenses(product_id, license_mode, status);
+
+-- OWNER MASTER is always a lifetime internal entitlement.
+UPDATE licenses
+SET plan = 'lifetime', expires_at = NULL
+WHERE license_mode = 'owner_master';

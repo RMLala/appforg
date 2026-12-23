@@ -60,6 +60,12 @@ test('Commercial license modes are explicit and OWNER MASTER is lifetime with cr
       plan: 'annual', licenseMode: 'collaborative', maxDevices: 5
     });
     assert.equal(deniedCollaborative.status, 409);
+    const invalidMode = await s.admin('/admin/licenses', 'POST', {
+      productId: 'CPV-HEBDO', customerName: 'Invalid mode fixture',
+      paymentReference: 'SYNTHETIC-NOT-MVOLA', paymentConfirmed: true,
+      plan: 'annual', licenseMode: 'team', maxDevices: 5
+    });
+    assert.equal(invalidMode.status, 400);
     const policy = await s.admin('/admin/apps/CPV-HEBDO/features', 'PUT', {
       cloudEnabled: true, collaborationEnabled: true, workspaceEnabled: true, maxUsers: 8, maxDevices: 5
     });

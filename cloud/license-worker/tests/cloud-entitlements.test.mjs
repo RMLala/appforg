@@ -141,10 +141,52 @@ test('Commercial license modes are explicit and OWNER MASTER is lifetime with cr
     }), s.env);
     assert.equal(deniedAdmin.status, 401);
 
+    const ownerStatus = await s.call('/v1/status', 'POST', {
+      productId: 'APPFORGE-STUDIO', token: activation.body.token, installationId
+    });
+    assert.equal(ownerStatus.status, 200);
+    assert.equal(ownerStatus.body.licenseMode, 'owner_master');
+    assert.equal(ownerStatus.body.ownerMaster, true);
+
+    const collabInstall = 'collab-license-device-0003';
+    const collabActivation = await s.call('/v1/activate', 'POST', {
+      productId: 'CPV-HEBDO', code: collaborative.body.code, installationId: collabInstall
+    });
+    assert.equal(collabActivation.status, 200);
+    const collabStatus = await s.call('/v1/status', 'POST', {
+      productId: 'CPV-HEBDO', token: collabActivation.body.token, installationId: collabInstall
+    });
+    assert.equal(collabStatus.status, 200);
+    assert.equal(collabStatus.body.licenseMode, 'collaborative');
+    assert.equal(collabStatus.body.ownerMaster, false);
+
     const forbiddenWrongProduct = await s.admin('/admin/licenses', 'POST', {
       productId: 'CPV-HEBDO', customerName: 'Wrong owner',
       paymentReference: 'OWNER-TEST', plan: 'owner', maxDevices: 10
     });
     assert.equal(forbiddenWrongProduct.status, 400);
+  } finally { s.sql.close(); }
+});
+
+test('Malformed JSON payloads return HTTP 400 instead of HTTP 500', async () => {
+  const s = await fixture();
+  try {
+    for (const target of ['/v1/activate', '/v1/status', '/v1/trial']) {
+      const response = await worker.fetch(new Request('https://qa.test' + target, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{invalid-json'
+      }), s.env);
+      assert.equal(response.status, 400, target + ' should return 400 on malformed JSON');
+    }
+    const adminRes = await worker.fetch(new Request('https://qa.test/admin/licenses', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + s.env.ADMIN_API_TOKEN
+      },
+      body: '{invalid-json'
+    }), s.env);
+    assert.equal(adminRes.status, 400, '/admin/licenses should return 400 on malformed JSON');
   } finally { s.sql.close(); }
 });

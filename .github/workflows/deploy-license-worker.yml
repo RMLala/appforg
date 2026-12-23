@@ -148,5 +148,17 @@ jobs:
             cat /tmp/worker-snapshot.json
             exit 1
           fi
+          r2_status=$(curl --silent --show-error --output /tmp/worker-files.json --write-out '%{http_code}' "$WORKER_BASE_URL/v1/cloud/files")
+          if [ "$r2_status" != "401" ]; then
+            echo "GET /v1/cloud/files doit reconnaître la route R2 et refuser un appel sans jeton (attendu 401, obtenu $r2_status)."
+            cat /tmp/worker-files.json
+            exit 1
+          fi
+          admin_status=$(curl --silent --show-error --output /tmp/worker-admin.json --write-out '%{http_code}' "$WORKER_BASE_URL/admin/quotas")
+          if [ "$admin_status" != "401" ]; then
+            echo "GET /admin/quotas doit reconnaître la route admin et refuser un appel sans jeton (attendu 401, obtenu $admin_status)."
+            cat /tmp/worker-admin.json
+            exit 1
+          fi
           npx wrangler d1 migrations list appforge-licenses --remote
 

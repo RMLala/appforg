@@ -89,7 +89,7 @@ jobs:
           console.log('SHA-256:', metadata.sha256);
           NODE
 
-      - name: Verify decryption and restore into isolated local D1
+      - name: Verify decryption and restore into isolated SQLite
         env:
           D1_BACKUP_ENCRYPTION_KEY: ${{ secrets.D1_BACKUP_ENCRYPTION_KEY }}
         run: |
@@ -98,6 +98,7 @@ jobs:
           const fs = require('node:fs');
           const crypto = require('node:crypto');
           const keyHex = process.env.D1_BACKUP_ENCRYPTION_KEY || '';
+          if (!/^[a-fA-F0-9]{64}$/.test(keyHex)) throw new Error('Invalid backup key format.');
           const input = fs.readFileSync('/tmp/appforge-d1-backup.sql.enc');
           if (input.subarray(0, 8).toString() !== 'AFD1BKP1') throw new Error('Invalid backup envelope.');
           const iv = input.subarray(8, 20);
@@ -110,9 +111,33 @@ jobs:
           fs.writeFileSync('/tmp/appforge-d1-restore-check.sql', sql, { mode: 0o600 });
           console.log('PASS: AES-256-GCM authentication and decryption verified.');
           NODE
-          npx wrangler d1 execute appforge-licenses --local --file=/tmp/appforge-d1-restore-check.sql
-          npx wrangler d1 execute appforge-licenses --local --command="SELECT name FROM sqlite_master WHERE type='table' ORDER BY name LIMIT 1;"
-          echo "PASS: backup SQL restored into ephemeral local D1; remote D1 was not targeted."
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+
+          dump_path = Path('/tmp/appforge-d1-restore-check.sql')
+          db_path = Path('/tmp/appforge-d1-restore-check.sqlite')
+          sql = dump_path.read_text(encoding='utf-8')
+          if not sql.strip():
+              raise SystemExit('FAIL: decrypted SQL is empty.')
+
+          connection = sqlite3.connect(db_path)
+          try:
+              connection.execute('PRAGMA foreign_keys=OFF')
+              connection.executescript(sql)
+              integrity = connection.execute('PRAGMA integrity_check').fetchone()[0]
+              if integrity != 'ok':
+                  raise SystemExit(f'FAIL: SQLite integrity_check returned {integrity!r}')
+              tables = connection.execute(
+                  "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+              ).fetchone()[0]
+              if tables < 1:
+                  raise SystemExit('FAIL: restored database contains no application tables.')
+              print(f'PASS: isolated SQLite restore completed; tables={tables}; integrity_check=ok.')
+          finally:
+              connection.close()
+          PY
+          echo "PASS: backup restored and integrity-checked in isolated SQLite; remote D1 was not targeted."
 
       - name: Remove plaintext SQL files
         if: always()

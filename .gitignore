@@ -16,3 +16,16 @@ keystore.properties
 
 # Temporary pinned HTML compatibility compiler
 .tools/
+
+# Build outputs, caches, and logs
+dist/
+coverage/
+.cache/
+.wrangler/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.tmp
+*.temp
+

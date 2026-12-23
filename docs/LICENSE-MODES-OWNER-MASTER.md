@@ -30,6 +30,7 @@ La formule commerciale reste indépendante : `monthly`, `annual`, `lifetime` (st
 - Accès à la console Business Manager et à ses opérations d'administration transversales sur les Product ID actifs : création et administration des applications et licences, politiques produit et gestion des droits.
 - Ne constitue pas une licence client individuelle ou collaborative et ne crée pas de siège Workspace.
 - Le jeton doit être signé, lié à l'installation autorisée et la licence doit rester active, payée/confirmée et non révoquée.
+- Pour les routes protégées `/admin/*`, le client transmet la preuve dans `X-AppForge-Owner-Token` et l'identifiant d'installation dans `X-AppForge-Installation-ID` ; les valeurs ne sont jamais placées dans l'URL. Le Worker autorise ces routes après vérification complète de la licence OWNER MASTER.
 - Les limites d'appareils de l'activation de la licence propriétaire restent applicables ; « droit partout » signifie administration de tous les produits depuis le Business Manager, pas exemption des contrôles de sécurité.
 - La licence Owner existante est migrée vers `owner_master` sans changer son identifiant, son code, son état, sa date de création ni ses activations.
 

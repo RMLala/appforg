@@ -1,7 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import fs from 'node:fs';
 const {default:worker}=await import('../src/index.js');
-async function fixture(){const sql=new DatabaseSync(':memory:');const dir=new URL('../migrations/',import.meta.url);for(const file of fs.readdirSync(dir).filter(f=>f.endsWith('.sql')).sort())sql.exec(fs.readFileSync(new URL(file,dir),'utf8'));const DB={prepare(q){let b=[];return{bind(...v){b=v;return this},async first(){return sql.prepare(q).get(...b)||null},async all(){return{results:sql.prepare(q).all(...b)}},async run(){return{meta:{changes:Number(sql.prepare(q).run(...b).changes)}}}}},async batch(items){return Promise.all(items.map(x=>x.run()))}};const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);const env={DB,ADMIN_API_TOKEN:crypto.randomUUID(),CODE_HASH_PEPPER:crypto.randomUUID(),LICENSE_SIGNING_PRIVATE_JWK:JSON.stringify(await crypto.subtle.exportKey('jwk',keys.privateKey))};
-const call=async(path,method='GET',body,token)=>{const r=await worker.fetch(new Request('https://qa.test'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})}),env);return{status:r.status,body:await r.json()}};const admin=(p,m,b)=>call(p,m,b,env.ADMIN_API_TOKEN);await admin('/admin/apps','POST',{productId:'CPV-HEBDO',name:'Synthetic CPV fixture'});const create=async(maxDevices=2)=>{const r=await admin('/admin/licenses','POST',{productId:'CPV-HEBDO',customerName:'Synthetic QA no real payment',paymentReference:'SYNTHETIC-NOT-MVOLA',paymentConfirmed:true,plan:'annual',maxDevices});assert.equal(r.status,201);return r.body};const activate=(l,device)=>call('/v1/activate','POST',{productId:'CPV-HEBDO',code:l.code,installationId:device});return{sql,call,admin,create,activate};}
+async function fixture(){const sql=new DatabaseSync(':memory:');const dir=new URL('../migrations/',import.meta.url);for(const file of fs.readdirSync(dir).filter(f=>f.endsWith('.sql')).sort())sql.exec(fs.readFileSync(new URL(file,dir),'utf8'));const DB={prepare(q){let b=[];return{bind(...v){b=v;return this},async first(){return sql.prepare(q).get(...b)||null},async all(){return{results:sql.prepare(q).all(...b)}},async run(){return{meta:{changes:Number(sql.prepare(q).run(...b).changes)}}}}},async batch(items){return Promise.all(items.map(x=>x.run()))}};const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);const env={DB,ADMIN_API_TOKEN:crypto.randomUUID(),CODE_HASH_PEPPER:crypto.randomUUID(),LICENSE_SIGNING_PRIVATE_JWK:JSON.stringify(await crypto.subtle.exportKey('jwk',keys.privateKey)),BM_OWNER_PRODUCT_ID:'APPFORGE-STUDIO'};
+const call=async(path,method='GET',body,token)=>{const r=await worker.fetch(new Request('https://qa.test'+path,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})}),env);return{status:r.status,body:await r.json()}};const admin=(p,m,b)=>call(p,m,b,env.ADMIN_API_TOKEN);await admin('/admin/apps','POST',{productId:'CPV-HEBDO',name:'Synthetic CPV fixture'});const create=async(maxDevices=2)=>{const r=await admin('/admin/licenses','POST',{productId:'CPV-HEBDO',customerName:'Synthetic QA no real payment',paymentReference:'SYNTHETIC-NOT-MVOLA',paymentConfirmed:true,plan:'annual',maxDevices});assert.equal(r.status,201);return r.body};const activate=(l,device)=>call('/v1/activate','POST',{productId:'CPV-HEBDO',code:l.code,installationId:device});return{sql,env,call,admin,create,activate};}
 const path=resource=>'/v1/cloud/snapshot?resource='+resource;
 test('Per-license Cloud permissions, atomic storage and daily request quotas, expiry and isolation (synthetic SQLite)',async()=>{const s=await fixture();try{const l=await s.create(),activation=await s.activate(l,'synthetic-authorized-device');assert.equal(activation.status,200);const token=activation.body.cloudAccess.token;
 const quota=await s.admin('/admin/licenses/'+l.id+'/cloud','PATCH',{enabled:true,maxBytes:1024,requestsDay:100});assert.equal(quota.status,200);
@@ -50,3 +50,101 @@ test('Unavailable product Cloud policy table fails closed', async () => {
 test('Trial Cloud token renewals consume the per-installation daily request quota',async()=>{const s=await fixture();try{const device='synthetic-trial-quota-device';const trial=await s.call('/v1/trial','POST',{productId:'CPV-HEBDO',installationId:device});assert.equal(trial.status,200);const claims=JSON.parse(Buffer.from(trial.body.token.split('.')[0],'base64url').toString('utf8'));const accessId='trial:'+claims.install;const day=new Date().toISOString().slice(0,10);s.sql.prepare('INSERT INTO cloud_usage_daily(access_id,product_id,day,requests) VALUES(?,?,?,999)').run(accessId,'CPV-HEBDO',day);const payload={productId:'CPV-HEBDO',installationId:device,licenseToken:trial.body.token};const allowed=await s.call('/v1/cloud/token','POST',payload);assert.equal(allowed.status,200);const blocked=await s.call('/v1/cloud/token','POST',payload);assert.equal(blocked.status,429);assert.equal(s.sql.prepare('SELECT requests FROM cloud_usage_daily WHERE access_id=? AND product_id=? AND day=?').get(accessId,'CPV-HEBDO',day).requests,1000);}finally{s.sql.close();}});
 
 test('PASSKEEP Cloud accepts the legacy schema during migration and validates v2 envelopes strictly',async()=>{const s=await fixture();try{await s.admin('/admin/apps','POST',{productId:'PASSKEEP',name:'Synthetic Passkeep'});const trial=await s.call('/v1/trial','POST',{productId:'PASSKEEP',installationId:'synthetic-passkeep-v2-schema-device'});assert.equal(trial.status,200);const token=trial.body.cloudAccess.token;const valid={schema:2,appId:'passkeep',crypto:{cipher:'AES-256-GCM',version:2},vault:{version:2,cipher:'AES-256-GCM',iv:'AAAAAAAAAAAAAAAA',ciphertext:'AAAAAAAAAAAAAAAAAAAAAA=='},recoveryEnvelope:{version:2,cipher:'AES-256-GCM',purpose:'recovery',iv:'AAAAAAAAAAAAAAAA',ciphertext:'AAAAAAAAAAAAAAAAAAAAAA=='}};assert.equal((await s.call(path('v2'),'PUT',{expectedRevision:0,snapshot:valid},token)).status,200);assert.equal((await s.call(path('v2'),'PUT',{expectedRevision:1,snapshot:{...valid,recovery:'must-not-leak'}},token)).status,400);assert.equal((await s.call(path('v2'),'PUT',{expectedRevision:1,snapshot:{...valid,vault:{...valid.vault,wrap:'local-envelope'}}},token)).status,400);assert.equal((await s.call(path('v2'),'PUT',{expectedRevision:1,snapshot:{...valid,vault:{...valid.vault,iv:'AA=='}}},token)).status,400);assert.equal((await s.call(path('v2'),'PUT',{expectedRevision:1,snapshot:{...valid,recoveryEnvelope:{...valid.recoveryEnvelope,recoveryKey:'secret'}}},token)).status,400);const legacy={schema:1,appId:'passkeep-v1',vault:{salt:'local-salt',store:'encrypted-v1',recovery:null,wrap:null,authScheme:'pin_v1'}};assert.equal((await s.call(path('legacy'),'PUT',{expectedRevision:0,snapshot:legacy},token)).status,200);assert.equal((await s.call(path('legacy-bad'),'PUT',{expectedRevision:0,snapshot:{...legacy,vault:{...legacy.vault,masterPassword:'leak'}}},token)).status,400);}finally{s.sql.close();}});
+
+test('Commercial license modes are explicit and OWNER MASTER is lifetime with cross-product administration', async () => {
+  const s = await fixture();
+  try {
+    const deniedCollaborative = await s.admin('/admin/licenses', 'POST', {
+      productId: 'CPV-HEBDO', customerName: 'Should be blocked',
+      paymentReference: 'SYNTHETIC-NOT-MVOLA', paymentConfirmed: true,
+      plan: 'annual', licenseMode: 'collaborative', maxDevices: 5
+    });
+    assert.equal(deniedCollaborative.status, 409);
+    const invalidMode = await s.admin('/admin/licenses', 'POST', {
+      productId: 'CPV-HEBDO', customerName: 'Invalid mode fixture',
+      paymentReference: 'SYNTHETIC-NOT-MVOLA', paymentConfirmed: true,
+      plan: 'annual', licenseMode: 'team', maxDevices: 5
+    });
+    assert.equal(invalidMode.status, 400);
+    const policy = await s.admin('/admin/apps/CPV-HEBDO/features', 'PUT', {
+      cloudEnabled: true, collaborationEnabled: true, workspaceEnabled: true, maxUsers: 8, maxDevices: 5
+    });
+    assert.equal(policy.status, 200);
+    const collaborative = await s.admin('/admin/licenses', 'POST', {
+      productId: 'CPV-HEBDO', customerName: 'Synthetic collaborative customer',
+      paymentReference: 'SYNTHETIC-NOT-MVOLA', paymentConfirmed: true,
+      plan: 'annual', licenseMode: 'collaborative', maxDevices: 5
+    });
+    assert.equal(collaborative.status, 201);
+    assert.equal(collaborative.body.licenseMode, 'collaborative');
+    assert.equal(s.sql.prepare('SELECT license_mode FROM licenses WHERE id=?').get(collaborative.body.id).license_mode, 'collaborative');
+
+    await s.admin('/admin/apps', 'POST', { productId: 'APPFORGE-STUDIO', name: 'AppForge Studio' });
+    const owner = await s.admin('/admin/licenses', 'POST', {
+      productId: 'APPFORGE-STUDIO', customerName: 'AppForge Owner Master',
+      paymentReference: 'OWNER-TEST', plan: 'owner', maxDevices: 10
+    });
+    assert.equal(owner.status, 201);
+    assert.equal(owner.body.licenseMode, 'owner_master');
+    assert.equal(owner.body.ownerMaster, true);
+    assert.equal(owner.body.expiresAt, null);
+    const storedOwner = s.sql.prepare('SELECT license_mode,plan,expires_at FROM licenses WHERE id=?').get(owner.body.id);
+    assert.equal(storedOwner.license_mode, 'owner_master');
+    assert.equal(storedOwner.plan, 'lifetime');
+    assert.equal(storedOwner.expires_at, null);
+
+    const installationId = 'owner-master-device-install-0001';
+    const activation = await s.call('/v1/activate', 'POST', {
+      productId: 'APPFORGE-STUDIO', code: owner.body.code, installationId
+    });
+    assert.equal(activation.status, 200);
+    const allProducts = await s.call('/v1/admin/products/list', 'POST', {
+      installationId, licenseToken: activation.body.token
+    });
+    assert.equal(allProducts.status, 200);
+    assert.ok(allProducts.body.items.some(item => item.productId === 'CPV-HEBDO'));
+
+    // The same OWNER MASTER proof authorizes every protected /admin route,
+    // not only the Business Manager product-list endpoint.
+    const ownerAdminHeaders = {
+      'X-AppForge-Owner-Token': activation.body.token,
+      'X-AppForge-Installation-ID': installationId
+    };
+    for (const adminPath of ['/admin/licenses', '/admin/apps', '/admin/apps/CPV-HEBDO/features']) {
+      const response = await worker.fetch(new Request('https://qa.test' + adminPath, { headers: ownerAdminHeaders }), s.env);
+      assert.equal(response.status, 200, adminPath + ' should accept OWNER MASTER');
+    }
+    const ownerPreflight = await worker.fetch(new Request('https://qa.test/admin/licenses', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://business-manager.test', 'Access-Control-Request-Headers': 'x-appforge-owner-token,x-appforge-installation-id' }
+    }), s.env);
+    assert.equal(ownerPreflight.status, 204);
+    assert.match(ownerPreflight.headers.get('Access-Control-Allow-Headers') || '', /X-AppForge-Owner-Token/i);
+    assert.match(ownerPreflight.headers.get('Access-Control-Allow-Headers') || '', /X-AppForge-Installation-ID/i);
+
+    const normal = await s.admin('/admin/licenses', 'POST', {
+      productId: 'APPFORGE-STUDIO', customerName: 'Ordinary customer',
+      paymentReference: 'SYNTHETIC-NOT-MVOLA', paymentConfirmed: true,
+      plan: 'annual', licenseMode: 'individual', maxDevices: 2
+    });
+    assert.equal(normal.status, 201);
+    const normalInstall = 'ordinary-license-device-0002';
+    const normalActivation = await s.call('/v1/activate', 'POST', {
+      productId: 'APPFORGE-STUDIO', code: normal.body.code, installationId: normalInstall
+    });
+    assert.equal(normalActivation.status, 200);
+    const deniedAdmin = await worker.fetch(new Request('https://qa.test/admin/licenses', {
+      headers: {
+        'X-AppForge-Owner-Token': normalActivation.body.token,
+        'X-AppForge-Installation-ID': normalInstall
+      }
+    }), s.env);
+    assert.equal(deniedAdmin.status, 401);
+
+    const forbiddenWrongProduct = await s.admin('/admin/licenses', 'POST', {
+      productId: 'CPV-HEBDO', customerName: 'Wrong owner',
+      paymentReference: 'OWNER-TEST', plan: 'owner', maxDevices: 10
+    });
+    assert.equal(forbiddenWrongProduct.status, 400);
+  } finally { s.sql.close(); }
+});

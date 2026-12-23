@@ -56,7 +56,7 @@ async function verifyPassword(password, user) {
 async function licenseContext(env, claims) {
   const row = await env.DB.prepare(`
     SELECT l.id AS licenseId, l.product_id AS productId, l.status AS licenseStatus,
-      l.paid_confirmed AS paidConfirmed, l.expires_at AS licenseExpires,
+      l.paid_confirmed AS paidConfirmed, l.license_mode AS licenseMode, l.expires_at AS licenseExpires,
       l.cloud_enabled AS licenseCloudEnabled, p.status AS productStatus,
       cp.cloud_enabled AS policyCloudEnabled, cp.collaboration_enabled AS collaborationEnabled,
       cp.workspace_enabled AS workspaceEnabled, cp.max_users AS maxUsers
@@ -67,7 +67,7 @@ async function licenseContext(env, claims) {
       AND l.product_id NOT IN (SELECT product_id FROM deleted_products)
   `).bind(claims.access, claims.product).first();
   if (!row || row.productStatus !== "active" || row.licenseStatus !== "active" ||
-      row.paidConfirmed !== 1 || row.licenseCloudEnabled !== 1 ||
+      row.paidConfirmed !== 1 || row.licenseMode !== "collaborative" || row.licenseCloudEnabled !== 1 ||
       row.policyCloudEnabled !== 1 || row.collaborationEnabled !== 1 ||
       row.workspaceEnabled !== 1 ||
       (row.licenseExpires && Date.parse(row.licenseExpires) <= Date.now())) return null;
@@ -85,7 +85,7 @@ async function sessionContext(env, token) {
       w.license_id AS licenseId, w.status AS workspaceStatus,
       u.email_normalized AS username, u.display_name AS displayName, u.status AS userStatus,
       m.role AS role, m.status AS membershipStatus,
-      l.status AS licenseStatus, l.paid_confirmed AS paidConfirmed,
+      l.status AS licenseStatus, l.paid_confirmed AS paidConfirmed, l.license_mode AS licenseMode,
       l.expires_at AS licenseExpires, l.cloud_enabled AS licenseCloudEnabled,
       p.status AS productStatus, cp.cloud_enabled AS policyCloudEnabled,
       cp.collaboration_enabled AS collaborationEnabled, cp.workspace_enabled AS workspaceEnabled
@@ -99,7 +99,7 @@ async function sessionContext(env, token) {
     WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>?
   `).bind(tokenHash, now()).first();
   if (!row || !roles.has(row.role) || row.workspaceStatus !== "active" || row.userStatus !== "active" ||
-      row.membershipStatus !== "active" || row.licenseStatus !== "active" ||
+      row.membershipStatus !== "active" || row.licenseStatus !== "active" || row.licenseMode !== "collaborative" ||
       row.paidConfirmed !== 1 || row.licenseCloudEnabled !== 1 ||
       row.productStatus !== "active" || row.policyCloudEnabled !== 1 ||
       row.collaborationEnabled !== 1 || row.workspaceEnabled !== 1 ||
@@ -191,7 +191,7 @@ async function login(req, env) {
       JOIN products p ON p.product_id=w.product_id
       JOIN product_cloud_policies cp ON cp.product_id=w.product_id
       WHERE w.id=? AND w.status='active' AND l.status='active' AND l.paid_confirmed=1
-        AND l.cloud_enabled=1 AND (l.expires_at IS NULL OR l.expires_at>?)
+        AND l.license_mode='collaborative' AND l.cloud_enabled=1 AND (l.expires_at IS NULL OR l.expires_at>?)
         AND p.status='active' AND cp.cloud_enabled=1 AND cp.collaboration_enabled=1 AND cp.workspace_enabled=1
     `).bind(workspaceId, now()).first();
     if (!workspace) return json({ error: "Espace introuvable ou droits de licence inactifs." }, 403);
@@ -251,7 +251,7 @@ async function acceptInvitation(req, env) {
   if (!invitation || Date.parse(invitation.expiresAt) <= Date.now()) return json({ error: "Invitation invalide ou expirée." }, 410);
   if (invitation.workspaceStatus !== "active") return json({ error: "Cet espace de travail est suspendu." }, 403);
   const product = await env.DB.prepare(`
-    SELECT l.status AS licenseStatus,l.paid_confirmed AS paidConfirmed,l.expires_at AS licenseExpires,
+    SELECT l.status AS licenseStatus,l.paid_confirmed AS paidConfirmed,l.license_mode AS licenseMode,l.expires_at AS licenseExpires,
       l.cloud_enabled AS licenseCloudEnabled,p.status AS productStatus,
       cp.cloud_enabled AS policyCloudEnabled,cp.collaboration_enabled AS collaborationEnabled,
       cp.workspace_enabled AS workspaceEnabled,cp.max_users AS maxUsers,
@@ -261,7 +261,7 @@ async function acceptInvitation(req, env) {
     WHERE l.id=? AND l.product_id=?
   `).bind(invitation.licenseId, invitation.productId).first();
   if (!product || product.licenseStatus !== "active" || product.paidConfirmed !== 1 ||
-      product.licenseCloudEnabled !== 1 || product.productStatus !== "active" ||
+      product.licenseMode !== "collaborative" || product.licenseCloudEnabled !== 1 || product.productStatus !== "active" ||
       product.policyCloudEnabled !== 1 || product.collaborationEnabled !== 1 || product.workspaceEnabled !== 1 ||
       (product.licenseExpires && Date.parse(product.licenseExpires) <= Date.now()))
     return json({ error: "Licence ou droits de collaboration inactifs." }, 403);
@@ -280,7 +280,7 @@ async function acceptInvitation(req, env) {
         FROM workspaces w
         JOIN licenses l ON l.id=w.license_id AND l.product_id=w.product_id
         JOIN product_cloud_policies cp ON cp.product_id=w.product_id
-        WHERE w.id=? AND w.status='active'
+        WHERE w.id=? AND w.status='active' AND l.license_mode='collaborative'
           AND NOT EXISTS (SELECT 1 FROM workspace_users u WHERE u.workspace_id=w.id AND u.email_normalized=?)
           AND EXISTS (SELECT 1 FROM workspace_invitations i WHERE i.id=? AND i.workspace_id=w.id
             AND i.token_hash=? AND i.status='pending' AND i.expires_at>?)
@@ -297,7 +297,7 @@ async function acceptInvitation(req, env) {
         JOIN product_cloud_policies cp ON cp.product_id=w.product_id
         WHERE i.id=? AND i.token_hash=? AND i.status='pending' AND i.expires_at>?
           AND w.status='active' AND l.status='active' AND l.paid_confirmed=1
-          AND l.cloud_enabled=1 AND p.status='active' AND cp.cloud_enabled=1
+          AND l.license_mode='collaborative' AND l.cloud_enabled=1 AND p.status='active' AND cp.cloud_enabled=1
           AND cp.collaboration_enabled=1 AND cp.workspace_enabled=1
           AND (l.expires_at IS NULL OR l.expires_at>?)
           AND EXISTS (SELECT 1 FROM activations a WHERE a.license_id=w.license_id AND a.installation_hash=?)

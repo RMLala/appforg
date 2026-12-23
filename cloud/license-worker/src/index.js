@@ -74,7 +74,7 @@ async function cloudToken(req, env) {
     return json({ ok: true, ...(await issueCloudToken(env, productId, `trial:${install}`, install, "trial")), offline: false });
   }
   if (typeof claims.license !== "string") return json({ error: "Cette preuve ne contient pas de licence active." }, 403);
-  const license = await env.DB.prepare("SELECT status,paid_confirmed,expires_at,COALESCE(license_type,plan) AS license_type,created_at,cloud_enabled FROM licenses WHERE id=? AND product_id=?").bind(claims.license, productId).first();
+  const license = await env.DB.prepare("SELECT status,paid_confirmed,expires_at,COALESCE(license_type,plan) AS license_type,license_mode,created_at,cloud_enabled FROM licenses WHERE id=? AND product_id=?").bind(claims.license, productId).first();
   if (!license || license.status !== "active" || !license.paid_confirmed || (license.expires_at && Date.parse(license.expires_at) <= Date.now())) return json({ error: "Licence inactive ou expirée : l’accès Cloud est suspendu." }, 403);
   const activation = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(claims.license, install).first();
   if (!activation) return json({ error: "Cet appareil n’est plus autorisé." }, 403);
@@ -245,8 +245,8 @@ async function managerOwner(data, env) {
   try { claims = await verifySignedToken(env, licenseToken); } catch { return { error: "Preuve propriétaire invalide ou expirée.", status: 401 }; }
   const installationHash = await digest(installationId);
   if (claims.v !== 1 || claims.app !== expectedProduct || claims.install !== installationHash || typeof claims.license !== "string" || claims.kind === "trial") return { error: "Cette preuve n’est pas celle du propriétaire Business Manager.", status: 403 };
-  const license = await env.DB.prepare("SELECT status,paid_confirmed,expires_at,COALESCE(license_type,plan) AS license_type FROM licenses WHERE id=? AND product_id=?").bind(claims.license, expectedProduct).first();
-  if (!license || license.status !== "active" || !license.paid_confirmed || license.license_type !== "owner" || (license.expires_at && Date.parse(license.expires_at) <= Date.now())) return { error: "Une licence propriétaire active est requise.", status: 403 };
+  const license = await env.DB.prepare("SELECT status,paid_confirmed,expires_at,COALESCE(license_type,plan) AS license_type,license_mode FROM licenses WHERE id=? AND product_id=?").bind(claims.license, expectedProduct).first();
+  if (!license || license.status !== "active" || !license.paid_confirmed || license.license_mode !== "owner_master" || (license.expires_at && Date.parse(license.expires_at) <= Date.now())) return { error: "Une licence propriétaire active est requise.", status: 403 };
   if (claims.exp && Date.parse(claims.exp) <= Date.now()) return { error: "Preuve propriétaire expirée.", status: 401 };
   const activation = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(claims.license, installationHash).first();
   if (!activation) return { error: "Cet appareil n’est plus autorisé.", status: 403 };
@@ -356,7 +356,7 @@ async function checkStatus(req, env) {
   if ((license.expires_at && new Date(license.expires_at).getTime() < Date.now()) || (claims.exp && Date.parse(claims.exp) < Date.now())) return json({ active: false, expired: true, error: "Cette licence a expiré." }, 403);
   const activation = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(claims.license, installationHash).first();
   if (!activation) return json({ active: false, invalid: true, error: "Cette installation n’est plus autorisée." }, 403);
-  return json({ active: true, kind: "license", licenseType: license.license_type || null, licenseCreatedAt: license.created_at || null, expiresAt: license.expires_at || null, cloudEnabled: license.cloud_enabled === 1, checkedAt: new Date().toISOString() });
+  return json({ active: true, kind: "license", licenseType: license.license_type || null, licenseMode: license.license_mode || "individual", ownerMaster: license.license_mode === "owner_master", licenseCreatedAt: license.created_at || null, expiresAt: license.expires_at || null, cloudEnabled: license.cloud_enabled === 1, checkedAt: new Date().toISOString() });
 }
 async function publicKey(env) {
   const jwk = JSON.parse(env.LICENSE_SIGNING_PRIVATE_JWK);
@@ -505,20 +505,25 @@ async function handle(req, env) {
   }
   if (path === "/admin/licenses" && req.method === "GET") {
     const productId = url.searchParams.get("productId") || "";
-    const { results = [] } = await env.DB.prepare("SELECT l.id,l.product_id AS productId,l.customer_name AS customerName,l.customer_email AS customerEmail,l.status,COALESCE(l.license_type,l.plan) AS plan,l.max_devices AS maxDevices,l.expires_at AS expiresAt,l.payment_reference AS paymentReference,l.created_at AS createdAt,(SELECT COUNT(*) FROM activations a WHERE a.license_id=l.id) AS activations FROM licenses l WHERE l.id NOT IN (SELECT license_id FROM deleted_licenses) AND (?='' OR l.product_id=?) ORDER BY l.created_at DESC LIMIT 500").bind(productId, productId).all();
+    const { results = [] } = await env.DB.prepare("SELECT l.id,l.product_id AS productId,l.customer_name AS customerName,l.customer_email AS customerEmail,l.status,COALESCE(l.license_type,l.plan) AS plan,l.license_mode AS licenseMode,l.max_devices AS maxDevices,l.expires_at AS expiresAt,l.payment_reference AS paymentReference,l.created_at AS createdAt,(SELECT COUNT(*) FROM activations a WHERE a.license_id=l.id) AS activations FROM licenses l WHERE l.id NOT IN (SELECT license_id FROM deleted_licenses) AND (?='' OR l.product_id=?) ORDER BY l.created_at DESC LIMIT 500").bind(productId, productId).all();
     return json({ items: results });
   }
   if (path === "/admin/licenses" && req.method === "POST") {
-    const d = await body(req), productId = String(d.productId || "").trim().toUpperCase(), customerName = String(d.customerName || "").trim(), owner = d.plan === "owner", internalTest = d.plan === "test_day", plan = ["test_day","monthly","annual","lifetime","owner"].includes(d.plan) ? d.plan : "", paymentReference = String(d.paymentReference || "").trim(), maxDevices = Math.min(10, Math.max(1, Number(d.maxDevices) || 1));
+    const d = await body(req), productId = String(d.productId || "").trim().toUpperCase(), customerName = String(d.customerName || "").trim(), owner = d.plan === "owner", internalTest = d.plan === "test_day", plan = ["test_day","monthly","annual","lifetime","owner"].includes(d.plan) ? d.plan : "", licenseMode = owner ? "owner_master" : (["individual","collaborative"].includes(d.licenseMode) ? d.licenseMode : "individual"), paymentReference = String(d.paymentReference || "").trim(), maxDevices = Math.min(10, Math.max(1, Number(d.maxDevices) || 1));
     if (!validId(productId) || customerName.length < 2 || !plan || (owner ? paymentReference !== "OWNER-TEST" : internalTest ? paymentReference !== "INTERNAL-TEST" : (!paymentReference || d.paymentConfirmed !== true))) return json({ error: "Application, client, type de licence et référence valide sont obligatoires. Le paiement doit être confirmé pour une licence client." }, 400);
     const product = await env.DB.prepare("SELECT product_id FROM products WHERE product_id=? AND status='active'").bind(productId).first();
     if (!product) return json({ error: "Application inconnue ou inactive." }, 404);
+    if (owner && productId !== String(env.BM_OWNER_PRODUCT_ID || "").trim().toUpperCase()) return json({ error: "La licence OWNER MASTER doit être rattachée au produit Business Manager principal." }, 400);
+    if (licenseMode === "collaborative") {
+      const policy = await env.DB.prepare("SELECT collaboration_enabled,workspace_enabled,max_users FROM product_cloud_policies WHERE product_id=?").bind(productId).first();
+      if (!policy || policy.collaboration_enabled !== 1 || policy.workspace_enabled !== 1 || Number(policy.max_users) < 2) return json({ error: "La collaboration doit être activée dans la politique du produit avant de créer une licence collaborative." }, 409);
+    }
     const code = codeValue(), codeHash = await digest(`${env.CODE_HASH_PEPPER || ""}:${code}`), id = crypto.randomUUID(), now = new Date().toISOString();
     const durationDays = { test_day: 1, monthly: 30, annual: 365 }[plan];
     const expiresAt = durationDays ? new Date(Date.now() + durationDays * 86400000).toISOString() : null;
     const dbPlan = ["lifetime","owner"].includes(plan) ? "lifetime" : "annual";
-    await env.DB.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,license_type) VALUES(?,?,?,?,?,'active',1,?,?,?,?,?,?)").bind(id, productId, customerName, String(d.customerEmail || "").slice(0,160), codeHash, dbPlan, maxDevices, expiresAt, paymentReference.slice(0,100), now, plan).run();
-    return json({ ok: true, id, productId, customerName, code, plan, maxDevices, expiresAt, createdAt: now, cloudEnabled: true, cloudAvailableAfterActivation: true }, 201);
+    await env.DB.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,license_type,license_mode) VALUES(?,?,?,?,?,'active',1,?,?,?,?,?,?,?)").bind(id, productId, customerName, String(d.customerEmail || "").slice(0,160), codeHash, dbPlan, maxDevices, expiresAt, paymentReference.slice(0,100), now, plan, licenseMode).run();
+    return json({ ok: true, id, productId, customerName, code, plan, licenseMode, ownerMaster: licenseMode === "owner_master", maxDevices, expiresAt, createdAt: now, cloudEnabled: true, cloudAvailableAfterActivation: true }, 201);
   }
   const cloudAdmin=path.match(/^\/admin\/licenses\/([0-9a-f-]{36})\/cloud$/i);
   if(cloudAdmin&&req.method==='GET'){

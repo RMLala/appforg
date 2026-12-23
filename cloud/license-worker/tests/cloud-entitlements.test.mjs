@@ -54,6 +54,12 @@ test('PASSKEEP Cloud accepts the legacy schema during migration and validates v2
 test('Commercial license modes are explicit and OWNER MASTER is lifetime with cross-product administration', async () => {
   const s = await fixture();
   try {
+    const deniedCollaborative = await s.admin('/admin/licenses', 'POST', {
+      productId: 'CPV-HEBDO', customerName: 'Should be blocked',
+      paymentReference: 'SYNTHETIC-NOT-MVOLA', paymentConfirmed: true,
+      plan: 'annual', licenseMode: 'collaborative', maxDevices: 5
+    });
+    assert.equal(deniedCollaborative.status, 409);
     const policy = await s.admin('/admin/apps/CPV-HEBDO/features', 'PUT', {
       cloudEnabled: true, collaborationEnabled: true, workspaceEnabled: true, maxUsers: 8, maxDevices: 5
     });

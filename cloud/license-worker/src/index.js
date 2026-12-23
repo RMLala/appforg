@@ -252,8 +252,8 @@ async function managerOwner(data, env) {
   try { claims = await verifySignedToken(env, licenseToken); } catch { return { error: "Preuve propriétaire invalide ou expirée.", status: 401 }; }
   const installationHash = await digest(installationId);
   if (claims.v !== 1 || claims.app !== expectedProduct || claims.install !== installationHash || typeof claims.license !== "string" || claims.kind === "trial") return { error: "Cette preuve n’est pas celle du propriétaire Business Manager.", status: 403 };
-  const license = await env.DB.prepare("SELECT status,paid_confirmed,expires_at,COALESCE(license_type,plan) AS license_type,license_mode FROM licenses WHERE id=? AND product_id=?").bind(claims.license, expectedProduct).first();
-  if (!license || license.status !== "active" || !license.paid_confirmed || license.license_mode !== "owner_master" || (license.expires_at && Date.parse(license.expires_at) <= Date.now())) return { error: "Une licence propriétaire active est requise.", status: 403 };
+  const license = await env.DB.prepare("SELECT status,paid_confirmed,plan,expires_at,COALESCE(license_type,plan) AS license_type,license_mode FROM licenses WHERE id=? AND product_id=?").bind(claims.license, expectedProduct).first();
+  if (!license || license.status !== "active" || !license.paid_confirmed || license.license_mode !== "owner_master" || license.plan !== "lifetime" || license.expires_at !== null) return { error: "Une licence propriétaire active est requise.", status: 403 };
   if (claims.exp && Date.parse(claims.exp) <= Date.now()) return { error: "Preuve propriétaire expirée.", status: 401 };
   const activation = await env.DB.prepare("SELECT id FROM activations WHERE license_id=? AND installation_hash=?").bind(claims.license, installationHash).first();
   if (!activation) return { error: "Cet appareil n’est plus autorisé.", status: 403 };

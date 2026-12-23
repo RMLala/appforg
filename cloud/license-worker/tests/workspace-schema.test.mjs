@@ -61,3 +61,37 @@ test('workspace collaboration migration creates the isolated multi-user schema',
     db.close();
   }
 });
+
+test('Licence mode migration preserves existing workspaces and makes legacy owner lifetime', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  const dir = new URL('../migrations/', import.meta.url);
+  const files = fs.readdirSync(dir).filter(name => name.endsWith('.sql')).sort();
+  for (const file of files.filter(name => name < '0014_license_modes_owner_master.sql')) {
+    db.exec(fs.readFileSync(new URL(file, dir), 'utf8'));
+  }
+  try {
+    const now = '2026-12-23T00:00:00.000Z';
+    const future = '2030-12-31T00:00:00.000Z';
+    db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
+      .run('APPFORGE-STUDIO', 'Business Manager', 'active', now);
+    db.prepare("INSERT INTO products(product_id,name,status,created_at) VALUES(?,?,?,?)")
+      .run('CPV-MIGRATION', 'CPV migration fixture', 'active', now);
+    const insertLicense = db.prepare("INSERT INTO licenses(id,product_id,customer_name,customer_email,code_hash,status,paid_confirmed,plan,max_devices,expires_at,payment_reference,created_at,license_type) VALUES(?,?,?,?,?,'active',1,?,5,?,?,?,?)");
+    insertLicense.run('legacy-owner', 'APPFORGE-STUDIO', 'Legacy owner', '', 'owner-hash', 'lifetime', future, 'OWNER-TEST', now, 'owner');
+    insertLicense.run('legacy-cpv', 'CPV-MIGRATION', 'Legacy CPV', '', 'cpv-hash', 'annual', future, 'CPV-TEST', now, 'annual');
+    db.prepare("INSERT INTO workspaces(id,product_id,license_id,name,status,created_at,updated_at) VALUES(?,?,?,?,'active',?,?)")
+      .run('existing-cpv-workspace', 'CPV-MIGRATION', 'legacy-cpv', 'Existing CPV workspace', now, now);
+
+    db.exec(fs.readFileSync(new URL('0014_license_modes_owner_master.sql', dir), 'utf8'));
+    const owner = db.prepare("SELECT license_mode,plan,expires_at FROM licenses WHERE id='legacy-owner'").get();
+    assert.equal(owner.license_mode, 'owner_master');
+    assert.equal(owner.plan, 'lifetime');
+    assert.equal(owner.expires_at, null);
+    const cpv = db.prepare("SELECT license_mode,expires_at FROM licenses WHERE id='legacy-cpv'").get();
+    assert.equal(cpv.license_mode, 'collaborative');
+    assert.equal(cpv.expires_at, future);
+  } finally {
+    db.close();
+  }
+});
